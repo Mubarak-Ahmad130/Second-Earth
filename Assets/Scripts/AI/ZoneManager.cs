@@ -15,10 +15,15 @@ namespace SecondEarth.AI
         [Header("Zone 1 encounters")]
         [Tooltip("Patrol groups. Each group's first child is the spawn and subsequent children complete the loop.")]
         public Transform[] scoutRoutes;
-        [Tooltip("Patrol group beside the future capture point.")]
+        [Tooltip("Warrior patrol group beside the capture tower.")]
         public Transform warriorRoute;
-        [Tooltip("Marker reserved for the Phase 4 capture point.")]
+        [Tooltip("Terrain placement marker for the Zone 1 tower.")]
         public Transform capturePoint;
+        [Header("Capture progression")]
+        [Tooltip("NavMesh-snapped marker for the Outpost A refill and checkpoint.")]
+        public Transform outpost;
+        [Tooltip("Terrain marker for the Zone 2 gate on the route past Outpost A.")]
+        public Transform laterGate;
         [Tooltip("Shared Scout tuning asset.")]
         public EnemyConfig scout;
         [Tooltip("Shared Warrior tuning asset.")]
@@ -33,6 +38,12 @@ namespace SecondEarth.AI
         private Texture2D dissolve;
         private NavMeshQueryFilter filter;
         public EnemyCounter Counter { get; } = new();
+
+        public bool HasCaptureLayout() => capturePoint != null && outpost != null && laterGate != null &&
+            capturePoint.parent == outpost.parent && capturePoint.parent == laterGate.parent &&
+            outpost != laterGate && outpost != capturePoint && laterGate != capturePoint &&
+            outpost.position.z > capturePoint.position.z && laterGate.position.z > outpost.position.z &&
+            Vector3.Distance(outpost.position, capturePoint.position) > CapturePoint.Radius + 2f;
 
         internal bool InCombat
         {
@@ -64,6 +75,22 @@ namespace SecondEarth.AI
             yield return warriorRoute;
         }
 
+        internal Vector3? EncounterTarget(Vector3 from)
+        {
+            Vector3? nearest = null;
+            float distance = float.PositiveInfinity;
+            foreach (var enemy in enemies)
+            {
+                if (enemy == null || enemy.HealthFraction <= 0f || !enemy.CountsForEncounter) continue;
+                var position = enemy.transform.position;
+                float sqrDistance = (position - from).sqrMagnitude;
+                if (sqrDistance >= distance) continue;
+                nearest = position;
+                distance = sqrDistance;
+            }
+            return nearest;
+        }
+
         internal void Build(Terrain terrain, PlayerMotor target, CombatHud hud, Shader particleShader)
         {
             var surface = GetComponent<NavMeshSurface>();
@@ -93,9 +120,11 @@ namespace SecondEarth.AI
             Counter.SealRoster(Counter.Alive == expected);
         }
 
+        public bool CanSpawnTestEnemy => player != null && player.Health.IsAlive && !Counter.IsCleared;
+
         public bool SpawnTestEnemy()
         {
-            if (player == null || !player.Health.IsAlive) return false;
+            if (!CanSpawnTestEnemy) return false;
             var forward = player.transform.forward;
             var origin = player.transform.position;
             var terrain = transform.Find("Mars Terrain").GetComponent<Terrain>();
@@ -132,9 +161,20 @@ namespace SecondEarth.AI
 
         internal void Tick(float dt)
         {
+            if (player == null) return;
             for (int i = 0; i < enemies.Count && player.Health.IsAlive; i++)
                 if (enemies[i] != null) enemies[i].Tick(dt);
             enemies.RemoveAll(enemy => enemy == null);
+        }
+
+        internal void RemoveTestEnemies()
+        {
+            foreach (var enemy in enemies)
+            {
+                if (enemy == null || enemy.CountsForEncounter) continue;
+                enemy.gameObject.SetActive(false);
+                Destroy(enemy.gameObject);
+            }
         }
 
         internal void SetMovementAllowed(bool allowed)
@@ -181,7 +221,9 @@ namespace SecondEarth.AI
                     Gizmos.DrawLine(point, route.GetChild((i + 1) % route.childCount).position);
                 }
             }
-            if (capturePoint != null) Gizmos.DrawWireSphere(capturePoint.position, 1f);
+            if (capturePoint != null) Gizmos.DrawWireSphere(capturePoint.position, CapturePoint.Radius);
+            if (outpost != null) Gizmos.DrawWireSphere(outpost.position, 2f);
+            if (laterGate != null) Gizmos.DrawWireCube(laterGate.position + Vector3.up * 2f, new Vector3(12f, 4f, 1f));
         }
     }
 }

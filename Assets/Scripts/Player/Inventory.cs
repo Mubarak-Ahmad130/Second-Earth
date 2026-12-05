@@ -12,6 +12,13 @@ namespace SecondEarth.Player
         public int Tanks { get; private set; }
         public event Action Changed;
 
+        public Inventory(int reserve = 90, int medkits = 0, int tanks = 0)
+        {
+            Reserve = reserve;
+            Medkits = medkits;
+            Tanks = tanks;
+        }
+
         public void Add(Supply supply, int amount)
         {
             switch (supply)

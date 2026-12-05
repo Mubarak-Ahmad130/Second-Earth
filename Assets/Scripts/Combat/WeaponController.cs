@@ -23,9 +23,10 @@ namespace SecondEarth.Combat
         public event Action Hit;
         public event Action Fired;
 
-        public WeaponController(Inventory inventory, Transform muzzle, Material glow, Material particle)
+        public WeaponController(Inventory inventory, Transform muzzle, Material glow, Material particle, int magazine = Capacity)
         {
             this.inventory = inventory;
+            Magazine = Mathf.Clamp(magazine, 0, Capacity);
             this.muzzle = muzzle;
             flash = MakeParticles(muzzle, "Muzzle Flash", particle, new Color(1f, 0.62f, 0.23f), 0.07f, 0.095f, 4f);
             sparks = MakeParticles(muzzle, "Impact Sparks", particle, new Color(1f, 0.77f, 0.43f), 0.17f, 0.035f, 5f);

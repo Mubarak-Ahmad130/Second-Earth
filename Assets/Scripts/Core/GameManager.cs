@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 namespace SecondEarth.Core
 {
-    public enum GameState { MainMenu, Cutscene, Playing, Paused, GameOver, Victory }
+    public enum GameState { MainMenu, Cutscene, Playing, Paused, GameOver, Victory, MissionComplete }
 
     // Keeps the game state and scene fade alive across scene changes.
     public sealed class GameManager : MonoBehaviour
@@ -34,16 +34,19 @@ namespace SecondEarth.Core
 
         public void SetState(GameState state)
         {
-            Time.timeScale = state == GameState.Paused ? 0f : 1f;
+            Time.timeScale = state is GameState.Paused or GameState.GameOver or GameState.MissionComplete ? 0f : 1f;
             if (State == state) return;
             State = state;
             StateChanged?.Invoke(state);
         }
 
-        public void Load(string scene, string checkpointId = null)
+        public void Load(string scene, string checkpointId = null) => TryLoad(scene, checkpointId);
+
+        public bool TryLoad(string scene, string checkpointId = null)
         {
-            if (GetComponent<SceneLoader>().Begin(scene))
-                CheckpointId = checkpointId;
+            if (!GetComponent<SceneLoader>().Begin(scene)) return false;
+            CheckpointId = checkpointId;
+            return true;
         }
 
         private void OnDestroy()

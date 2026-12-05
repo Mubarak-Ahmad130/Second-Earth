@@ -29,6 +29,7 @@ namespace SecondEarth.AI
         private bool visible, returning;
 
         public State CurrentState { get; private set; }
+        internal bool CountsForEncounter => counter != null;
         public float HealthFraction => health == null ? 0f : health.Current / health.Capacity;
         internal Vector3 BarPosition => transform.position + Vector3.up * (hitbox.height + 0.25f);
         internal bool Engaged => CurrentState is State.Chase or State.Attack ||

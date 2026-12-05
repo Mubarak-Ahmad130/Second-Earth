@@ -156,8 +156,8 @@ and lander colliders used in gameplay.
    and its hitbox, then collapses, emits a burst and dissolves. Keep firing
    during the death effect and verify no extra hits or counts. Watch the
    counter while clearing the zone. It should progress from 4 to 0 and
-   raise `Cleared` once. The objective should show **Zone 1 clear**.
-5. During active landing Play Mode, run **SecondEarth → Spawn Test Enemy**.
+   raise `Cleared` once. The next objective should direct the player to the capture tower.
+5. In landing Play Mode, unlock Zone 1 and run **SecondEarth → Spawn Test Enemy** before clearing the encounter.
    Confirm a Test Scout appears on nearby unobstructed NavMesh. Defeat it
    and verify the zone count and clear event are unaffected. Try again near
    a rock or habitat wall and verify the debug menu finds open ground or
@@ -174,3 +174,12 @@ and lander colliders used in gameplay.
    for zero errors or warnings. Confirm the creature dissolve, emission,
    death burst and HUD remain visible in the build at both 16:9 and a
    narrower aspect ratio.
+
+## Phase 4 Editor validation
+
+1. Open the project in Unity **6000.6.0f1** after `git lfs pull`. Run **SecondEarth → Auto Setup Everything** twice, then **Validate Project**. Check that the baked NavMesh connects the tower and Outpost A, that there is one marker for each of the tower, outpost and Zone 2 gate, and that the Console has no errors or warnings. The landing scene builds the tower, outpost and gates from these markers in Play Mode.
+2. Start **New Game** from `MainMenu`. At the landing site, collect all three gear crates with **E**, move with **WASD**, aim with the right mouse button and refill at the landing station. Confirm the objective, distance marker, completion notice and Voss radio change as you advance. The Zone 1 gate opens after M0.
+3. Follow the marker to the Zone 1 patrols. Leave one required enemy alive, approach the red tower and press **E**. Capture must remain blocked. Defeat the last Scout or Warrior and enter the yellow tower's radius. **E** now starts the 15-second capture. Step outside to reset it, then repeat and pause partway through. Resume and check that paused time did not count. Also verify that dying interrupts capture and retry returns to the arrival checkpoint.
+4. Stay inside for the full 15 seconds. Confirm the green tower, human flag, Outpost A dome and refill, and open Zone 2 gate with its flag. The **Mission Complete** panel should show elapsed gameplay time and the required enemies defeated. **Continue exploring** resumes play. Enter Outpost A and verify it saves on entry. Capture rewards and the completion panel occur once per run.
+5. Change health, oxygen, magazine, reserve and consumables before entering Outpost A. Check that **Restart Checkpoint**, **Retry from Checkpoint** and Main Menu **Continue** restore the stored values and outpost spawn. Oxygen may start refilling immediately at that spawn. The captured tower and open gate should persist, and defeated enemies and previously collected supplies should stay gone.
+6. Repeat the Main Menu to capture flow in a standalone desktop build when the target module is available. Record results in [TEST_CHECKLIST.md](TEST_CHECKLIST.md).

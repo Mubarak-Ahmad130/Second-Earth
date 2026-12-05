@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using SecondEarth.AI;
 using SecondEarth.Combat;
 using SecondEarth.Core;
+using SecondEarth.Missions;
 using SecondEarth.Save;
 using SecondEarth.UI;
 using UnityEngine;
@@ -15,8 +16,10 @@ namespace SecondEarth.Player
     public sealed class LandingGameplay : MonoBehaviour
     {
         [Serializable]
+        // Keeps the original pickup order stable for checkpoint restoration.
         private struct SupplyPlacement
         {
+            [Header("Supply placement")]
             [Tooltip("Supply awarded by this pickup.")]
             public Supply supply;
             [Tooltip("World X and Z coordinates. Height is sampled from Mars terrain.")]
@@ -39,7 +42,7 @@ namespace SecondEarth.Player
             new() { supply = Supply.OxygenTank, position = new Vector2(-22f, 4.5f) }
         };
 
-        private readonly List<(SupplyPickup pickup, bool landingGear)> pickups = new();
+        private readonly List<(SupplyPickup pickup, bool landingGear, int index)> pickups = new();
         private readonly List<Material> materials = new();
         private GameManager game;
         private PlayerMotor player;
@@ -52,6 +55,14 @@ namespace SecondEarth.Player
         private SurvivalHud hud;
         private CombatHud combatHud;
         private ZoneManager zone;
+        private ZoneOneTerritory territory;
+        private MissionManager missions;
+        private RadioManager radio;
+        private RefillStation outpostStation;
+        private Camera missionView;
+        private readonly HashSet<int> capturedZones = new();
+        private readonly HashSet<int> collectedSupplies = new();
+        private int restoredDefeated;
         private float elapsed, beepIn;
         private int gearRemaining;
         private bool exiting, waitForFireRelease;
@@ -71,7 +82,28 @@ namespace SecondEarth.Player
         {
             game = GameManager.Instance;
             var terrain = transform.Find("Mars Terrain").GetComponent<Terrain>();
-            var spawn = OnTerrain(terrain, arrival);
+            SaveManager.Checkpoint checkpoint = null;
+            if (game.CheckpointId != null && SaveManager.TryRead(out var saved) && saved.id == game.CheckpointId)
+                checkpoint = saved;
+            if (checkpoint != null)
+            {
+                capturedZones.UnionWith(checkpoint.capturedZones ?? Array.Empty<int>());
+                collectedSupplies.UnionWith(checkpoint.collectedSupplies ?? Array.Empty<int>());
+                elapsed = checkpoint.missionSeconds;
+                restoredDefeated = checkpoint.enemiesDefeated;
+            }
+
+            var alloy = MakeMaterial(lit, new Color(0.12f, 0.17f, 0.21f));
+            var cyan = MakeMaterial(lit, new Color32(53, 224, 255, 255), 2.2f);
+            zone = GetComponent<ZoneManager>();
+            bool restored = capturedZones.Contains(SaveManager.ZoneOne);
+            territory = new ZoneOneTerritory(transform, terrain, zone, lit, unlit, MakeMaterial, position =>
+            {
+                outpostStation = BuildStation(position, alloy, cyan);
+                return outpostStation.transform;
+            }, restored);
+            var spawn = checkpoint?.id == SaveManager.OutpostA ? territory.OutpostPosition : OnTerrain(terrain, arrival);
+            missionView = view;
             var root = new GameObject("Player") { layer = 2 }; // Ignore Raycast keeps local gameplay queries off the player.
             root.transform.SetParent(transform);
             root.transform.SetPositionAndRotation(spawn + Vector3.up * 0.1f, Quaternion.Euler(0f, 180f, 0f));
@@ -88,17 +120,12 @@ namespace SecondEarth.Player
             avatar.transform.localPosition = Vector3.zero;
             avatar.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
-            SaveManager.Checkpoint checkpoint = null;
-            if (game.CheckpointId != null && SaveManager.TryRead(out var saved) && saved.id == game.CheckpointId)
-                checkpoint = saved;
-            var health = new Health(checkpoint != null && checkpoint.health > 0f ? checkpoint.health : Health.Maximum);
+            var health = new Health(checkpoint?.health ?? Health.Maximum);
             oxygen = new OxygenSystem(checkpoint?.oxygen ?? OxygenSystem.Maximum);
-            inventory = new Inventory();
+            inventory = new Inventory(checkpoint?.reserve ?? 90, checkpoint?.medkits ?? 0, checkpoint?.tanks ?? 0);
             player = root.AddComponent<PlayerMotor>();
             player.Initialize(avatar.transform, health);
 
-            var alloy = MakeMaterial(lit, new Color(0.12f, 0.17f, 0.21f));
-            var cyan = MakeMaterial(lit, new Color32(53, 224, 255, 255), 2.2f);
             var orange = MakeMaterial(lit, new Color32(232, 86, 42, 255), 2f);
             var white = MakeMaterial(lit, new Color(0.78f, 0.84f, 0.92f), 1.8f);
             var trace = MakeMaterial(unlit, new Color(2f, 1.35f, 0.52f));
@@ -115,8 +142,10 @@ namespace SecondEarth.Player
             muzzle.localPosition = new Vector3(0, 0, 0.66f);
 
             station = BuildStation(OnTerrain(terrain, refill), alloy, cyan);
-            foreach (var item in placement)
+            for (int i = 0; i < placement.Length; i++)
             {
+                var item = placement[i];
+                if (collectedSupplies.Contains(i)) continue;
                 var pickup = new GameObject(item.supply.ToString()).transform;
                 pickup.SetParent(transform);
                 pickup.position = OnTerrain(terrain, item.position) + Vector3.up * 0.75f;
@@ -127,28 +156,40 @@ namespace SecondEarth.Player
                     new Vector3(0.47f, 0.065f, 0.45f), light);
                 bool landingGear = IsLandingGear(item.position);
                 if (landingGear) gearRemaining++;
-                pickups.Add((new SupplyPickup(pickup, item.supply), landingGear));
+                pickups.Add((new SupplyPickup(pickup, item.supply), landingGear, i));
             }
 
             Physics.SyncTransforms();
             view.name = "Player Follow Camera";
             cameraRig = new ShoulderCamera(view, player);
-            weapon = new WeaponController(inventory, muzzle, trace, spark);
+            weapon = new WeaponController(inventory, muzzle, trace, spark, checkpoint?.magazine ?? WeaponController.Capacity);
             weapon.Fired += cameraRig.Kick;
             combatHud = new CombatHud(ui, view);
             hud = new SurvivalHud(ui, health, oxygen, inventory, weapon, Resume,
-                () => ExitTo("MainMenu"), () => ExitTo("Mars_Level1"));
-            zone = GetComponent<ZoneManager>();
+                () => ExitTo("MainMenu"), () => ExitTo("Mars_Level1"), Resume);
+            missions = new MissionManager(restored);
+            radio = new RadioManager(hud);
+            missions.Changed += OnObjectiveChanged;
             if (zone != null)
+                zone.Counter.Cleared += OnEnemiesCleared;
+            // Build the existing encounter roster only when M0 opens the Zone 1 gate.
+            missions.Changed += _ =>
             {
-                zone.Build(terrain, player, combatHud, particles);
-                zone.Counter.Cleared += () => hud.SetObjective("Zone 1 clear");
-            }
+                if (missions.Current != MissionManager.Step.Fight) return;
+                territory.UnlockArrival();
+                territory.Capture.Unlock();
+                Physics.SyncTransforms();
+                if (zone != null) zone.Build(terrain, player, combatHud, particles);
+            };
             oxygen.DepletedFor += seconds => health.ApplyDamage(seconds * 5f);
-            health.Died += () => game.SetState(GameState.GameOver);
+            health.Died += () =>
+            {
+                territory.Capture.Interrupt();
+                game.SetState(GameState.GameOver);
+            };
             game.StateChanged += OnStateChanged;
-            if (checkpoint == null)
-                SaveManager.Write(new SaveManager.Checkpoint { id = "arrival" });
+            if (checkpoint == null) WriteCheckpoint(SaveManager.Arrival);
+            OnObjectiveChanged("");
             game.SetState(GameState.Playing);
             OnStateChanged(game.State);
         }
@@ -195,10 +236,43 @@ namespace SecondEarth.Player
             if (zone != null) zone.Tick(dt);
             if (game.State != GameState.Playing) return;
 
-            bool refilling = station.Contains(player.transform.position);
+            var position = player.transform.position;
+            bool landingRefill = station.Contains(position);
+            bool refilling = landingRefill || outpostStation.Contains(position);
+            float beforeRefill = oxygen.Current;
             oxygen.Tick(dt, player.Speed > 0.12f, player.Sprinting, weapon.InCombat || (zone != null && zone.InCombat), refilling);
             if (game.State != GameState.Playing) return;
-            UpdateSupplies(keys?.eKey.wasPressedThisFrame == true, refilling);
+            bool interact = keys?.eKey.wasPressedThisFrame == true;
+            var capture = territory.Capture;
+            bool inCaptureRadius = capture.Contains(position);
+            bool towerInteraction = inCaptureRadius && (capture.State is CaptureState.Ready or CaptureState.Capturing);
+            UpdateSupplies(interact && !towerInteraction, refilling);
+            missions.ObserveArrival(gearRemaining, player.Speed > 0.12f, aiming,
+                landingRefill && (oxygen.Current > beforeRefill || oxygen.Current >= OxygenSystem.Maximum));
+            if (inCaptureRadius)
+            {
+                missions.ReachTower();
+                if (capture.State != CaptureState.Captured)
+                    hud.SetHint(capture.State switch
+                    {
+                        CaptureState.Locked => "Complete Arrival to unlock Zone 1",
+                        CaptureState.Hostile => $"Tower locked  /  Enemies remaining: {zone?.Counter.Alive ?? 0}",
+                        CaptureState.Ready => "[E] Activate tower",
+                        _ => "Stay inside the capture radius"
+                    });
+            }
+            if (missions.Current == MissionManager.Step.Capture && capture.Tick(position, interact, dt))
+            {
+                SecureZone();
+                return;
+            }
+            if (capture.State == CaptureState.Captured && territory.Checkpoint.Entered(position))
+            {
+                WriteCheckpoint(SaveManager.OutpostA);
+                hud.Notify("Outpost A checkpoint saved");
+            }
+            hud.SetCapture(capture.State, capture.Progress);
+            radio.Tick(dt);
             if (oxygen.IsLow)
             {
                 beepIn -= dt;
@@ -214,8 +288,10 @@ namespace SecondEarth.Player
 
         private void LateUpdate()
         {
-            if (combatHud != null && !exiting && game.State == GameState.Playing)
-                combatHud.Tick(player.transform.position, Time.deltaTime);
+            if (combatHud == null || exiting || game.State != GameState.Playing) return;
+            var position = player.transform.position;
+            combatHud.Tick(position, Time.deltaTime);
+            hud.SetMarker(missionView, position, CurrentTarget(position));
         }
 
         private void UpdateSupplies(bool interact, bool refilling)
@@ -239,8 +315,8 @@ namespace SecondEarth.Player
                 var item = pickups[nearest];
                 pickups.RemoveAt(nearest);
                 item.pickup.Collect(inventory);
-                if (item.landingGear && --gearRemaining == 0 && (zone == null || !zone.Counter.IsCleared))
-                    hud.SetObjective("Explore Zone 1");
+                collectedSupplies.Add(item.index);
+                if (item.landingGear) gearRemaining--;
                 nearest = -1;
             }
             hud.SetHint(nearest >= 0 ? $"[E] Collect {pickups[nearest].pickup.Label}" :
@@ -257,9 +333,8 @@ namespace SecondEarth.Player
         private void ExitTo(string scene)
         {
             if (exiting) return;
-            exiting = true;
-            if (scene == "Mars_Level1" && SaveManager.TryRead(out var save)) game.Load(scene, save.id);
-            else game.Load(scene);
+            var checkpoint = scene == "Mars_Level1" && SaveManager.TryRead(out var save) ? save.id : null;
+            exiting = game.TryLoad(scene, checkpoint);
         }
 
         private void OnStateChanged(GameState state)
@@ -269,18 +344,97 @@ namespace SecondEarth.Player
             if (zone != null) zone.SetMovementAllowed(state == GameState.Playing);
             Cursor.lockState = state == GameState.Playing ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = state != GameState.Playing;
-            if (state == GameState.GameOver) weapon.ClearEffects();
+            if (state is GameState.GameOver or GameState.MissionComplete) weapon.ClearEffects();
         }
 
         private void OnDestroy()
         {
             if (game != null) game.StateChanged -= OnStateChanged;
+            if (zone != null) zone.Counter.Cleared -= OnEnemiesCleared;
             if (hud != null)
             {
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
             }
             foreach (var material in materials) Destroy(material);
+        }
+
+        private void OnObjectiveChanged(string completed)
+        {
+            hud.SetObjective(missions.Objective, completed);
+            radio.Speak(missions.Briefing);
+        }
+
+        private void OnEnemiesCleared()
+        {
+            territory.Capture.ClearHostiles();
+            missions.EnemiesCleared();
+        }
+
+        private Vector3? CurrentTarget(Vector3 position)
+        {
+            switch (missions.Current)
+            {
+                case MissionManager.Step.Gear:
+                    Vector3? nearest = null;
+                    float distance = float.PositiveInfinity;
+                    foreach (var item in pickups)
+                    {
+                        if (!item.landingGear) continue;
+                        float sqrDistance = (item.pickup.Position - position).sqrMagnitude;
+                        if (sqrDistance >= distance) continue;
+                        distance = sqrDistance;
+                        nearest = item.pickup.Position;
+                    }
+                    return nearest;
+                case MissionManager.Step.Move:
+                case MissionManager.Step.Aim:
+                    return null;
+                case MissionManager.Step.Refill:
+                    return station.transform.position;
+                case MissionManager.Step.Fight:
+                    return zone != null ? zone.EncounterTarget(position) : territory.TowerPosition;
+                case MissionManager.Step.Outpost:
+                    return territory.OutpostPosition;
+                default:
+                    return territory.TowerPosition;
+            }
+        }
+
+        private int Defeated => restoredDefeated + (zone?.Counter.Defeated ?? 0);
+
+        private void SecureZone()
+        {
+            if (!capturedZones.Add(SaveManager.ZoneOne)) return;
+            if (zone != null) zone.RemoveTestEnemies();
+            territory.SetSecured(true);
+            missions.CaptureZone();
+            AudioManager.Instance.Play("tower");
+            WriteCheckpoint(SaveManager.OutpostA);
+            hud.SetVictory(elapsed, Defeated);
+            game.SetState(GameState.MissionComplete);
+        }
+
+        private void WriteCheckpoint(string id)
+        {
+            var zones = new int[capturedZones.Count];
+            capturedZones.CopyTo(zones);
+            var supplies = new int[collectedSupplies.Count];
+            collectedSupplies.CopyTo(supplies);
+            SaveManager.Write(new SaveManager.Checkpoint
+            {
+                id = id,
+                health = player.Health.Current,
+                oxygen = oxygen.Current,
+                magazine = weapon.Magazine,
+                reserve = inventory.Reserve,
+                medkits = inventory.Medkits,
+                tanks = inventory.Tanks,
+                capturedZones = zones,
+                collectedSupplies = supplies,
+                missionSeconds = elapsed,
+                enemiesDefeated = Defeated
+            });
         }
 
         private bool IsLandingGear(Vector2 point) => (point - arrival).sqrMagnitude < 100f;

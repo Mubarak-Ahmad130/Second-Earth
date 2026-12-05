@@ -1,4 +1,5 @@
 using System;
+using SecondEarth.AI;
 using SecondEarth.Combat;
 using SecondEarth.Core;
 using SecondEarth.Player;
@@ -16,6 +17,10 @@ namespace SecondEarth.UI
         private static readonly Color Cyan = new Color32(53, 224, 255, 255);
         private readonly TextMeshProUGUI hpText, oxygenText, ammo, supplies, objective, hint, crosshair;
         private readonly Image hpBar, oxygenBar;
+        private readonly TextMeshProUGUI distance, notice, captureText, radioText, victoryStats;
+        private readonly RectTransform radioPanel, victory;
+        private readonly TextMeshProUGUI marker;
+        private float noticeTime;
         private readonly RectTransform inventoryPanel, overlay, pause, settings, gameOver;
         private readonly Inventory inventory;
         private readonly WeaponController weapon;
@@ -23,14 +28,24 @@ namespace SecondEarth.UI
         public bool SettingsOpen => settings.gameObject.activeSelf;
 
         public SurvivalHud(UiKit ui, Health health, OxygenSystem oxygen, Inventory inventory, WeaponController weapon,
-            Action resume, Action exit, Action retry)
+            Action resume, Action exit, Action retry, Action explore)
         {
             this.inventory = inventory;
             this.weapon = weapon;
 
-            var top = ui.Panel(ui.Root, new Vector2(0, 1), new Vector2(196, -56), new Vector2(356, 76), UiKit.Ink);
-            AddText(ui, top.transform, "OBJECTIVE", 18, 16, Cyan);
-            objective = AddText(ui, top.transform, "Collect your gear", -12, 26, UiKit.White);
+            var top = ui.Panel(ui.Root, new Vector2(0, 1), new Vector2(236, -84), new Vector2(440, 144), UiKit.Ink);
+            AddText(ui, top.transform, "OBJECTIVE", 50, 16, Cyan);
+            objective = AddText(ui, top.transform, "", 23, 22, UiKit.White);
+            distance = AddText(ui, top.transform, "", -7, 17, Cyan);
+            notice = AddText(ui, top.transform, "", -41, 17, UiKit.White);
+            marker = ui.Text(ui.Root, "", Center, Vector2.zero, new Vector2(130, 36), 18, Cyan, TextAlignmentOptions.Center);
+            captureText = ui.Text(ui.Root, "", new Vector2(0.5f, 0), new Vector2(0, 179), new Vector2(460, 38),
+                26, Cyan, TextAlignmentOptions.Center);
+            radioPanel = ui.Panel(ui.Root, new Vector2(0.5f, 0), new Vector2(0, 73), new Vector2(482, 87), UiKit.Ink).rectTransform;
+            AddText(ui, radioPanel, "[ RADIO ]  COMMANDER VOSS", 23, 15, Cyan);
+            radioText = AddText(ui, radioPanel, "", -11, 18, UiKit.White);
+            radioText.maxVisibleCharacters = 0;
+            radioPanel.gameObject.SetActive(false);
             var stats = ui.Panel(ui.Root, Vector2.zero, new Vector2(196, 70), new Vector2(356, 108), UiKit.Ink);
             hpText = AddText(ui, stats.transform, "", 33, 18, UiKit.White);
             oxygenText = AddText(ui, stats.transform, "", -13, 18, UiKit.White);
@@ -53,10 +68,11 @@ namespace SecondEarth.UI
             overlay.offsetMin = overlay.offsetMax = Vector2.zero;
             shade.raycastTarget = true;
 
-            pause = Dialog(ui, "Paused", 320f);
-            ui.Button(pause, "Resume", Center, new Vector2(0, 30), 250, resume);
-            ui.Button(pause, "Settings", Center, new Vector2(0, -34), 250, OpenSettings);
-            ui.Button(pause, "Main Menu", Center, new Vector2(0, -98), 250, exit);
+            pause = Dialog(ui, "Paused", 394f);
+            ui.Button(pause, "Resume", Center, new Vector2(0, 68), 290, resume);
+            ui.Button(pause, "Settings", Center, new Vector2(0, 4), 290, OpenSettings);
+            ui.Button(pause, "Restart Checkpoint", Center, new Vector2(0, -60), 290, retry);
+            ui.Button(pause, "Main Menu", Center, new Vector2(0, -124), 290, exit);
 
             settings = Dialog(ui, "Settings", 545f);
             ui.Slider(settings, "Master volume", 125, 0, 1, Settings.Master, v => Settings.Master = v);
@@ -71,8 +87,13 @@ namespace SecondEarth.UI
             ui.Button(settings, "Back", Center, new Vector2(0, -211), 210, CloseSettings);
 
             gameOver = Dialog(ui, "Game Over", 280f);
-            ui.Button(gameOver, "Restart Checkpoint", Center, new Vector2(0, 2), 290, retry);
+            ui.Button(gameOver, "Retry from Checkpoint", Center, new Vector2(0, 2), 290, retry);
             ui.Button(gameOver, "Main Menu", Center, new Vector2(0, -62), 290, exit);
+            victory = Dialog(ui, "Mission Complete", 345f);
+            victoryStats = AddText(ui, victory, "", 50f, 23f, UiKit.White);
+            AddText(ui, victory, "Voss: Zone 1 is secure. Outpost A is online.", 13f, 18f, Cyan);
+            ui.Button(victory, "Continue exploring", Center, new Vector2(0, -45), 310, explore);
+            ui.Button(victory, "Main Menu", Center, new Vector2(0, -109), 310, exit);
             SetState(GameState.Playing);
 
             health.Changed += SetHealth;
@@ -87,7 +108,10 @@ namespace SecondEarth.UI
 
         public void SetState(GameState state)
         {
-            overlay.gameObject.SetActive(state == GameState.Paused || state == GameState.GameOver);
+            overlay.gameObject.SetActive(state is GameState.Paused or GameState.GameOver or GameState.MissionComplete);
+            victory.gameObject.SetActive(state == GameState.MissionComplete);
+            marker.gameObject.SetActive(state == GameState.Playing);
+            captureText.gameObject.SetActive(state == GameState.Playing);
             pause.gameObject.SetActive(state == GameState.Paused);
             settings.gameObject.SetActive(false);
             gameOver.gameObject.SetActive(state == GameState.GameOver);
@@ -96,11 +120,59 @@ namespace SecondEarth.UI
         }
 
         public void ToggleInventory() => inventoryPanel.gameObject.SetActive(!inventoryPanel.gameObject.activeSelf);
-        public void SetObjective(string text) => objective.text = text;
+        public void SetObjective(string text, string completed)
+        {
+            objective.text = text;
+            Notify(completed);
+        }
+
+        public void Notify(string message)
+        {
+            notice.text = message;
+            noticeTime = 4f;
+        }
+
+        public void SetMarker(Camera view, Vector3 player, Vector3? target)
+        {
+            marker.enabled = target.HasValue;
+            if (!target.HasValue)
+            {
+                distance.text = "";
+                return;
+            }
+
+            int meters = Mathf.RoundToInt(Vector3.Distance(player, target.Value));
+            distance.text = $"{meters} m to objective";
+            var point = view.WorldToViewportPoint(target.Value + Vector3.up * 1.5f);
+            if (point.z <= 0f) { point.x = 1f - point.x; point.y = 0.13f; }
+            var anchor = new Vector2(Mathf.Clamp(point.x, 0.08f, 0.92f), Mathf.Clamp(point.y, 0.28f, 0.77f));
+            marker.rectTransform.anchorMin = marker.rectTransform.anchorMax = anchor;
+            marker.text = $"> {meters} m";
+        }
+
+        public void SetCapture(CaptureState state, float progress)
+        {
+            captureText.text = state == CaptureState.Capturing ? $"Securing Zone 1   {Mathf.FloorToInt(progress * 100f)}%" : "";
+        }
+
+        public void SetRadio(string line, int characters)
+        {
+            radioPanel.gameObject.SetActive(line != null);
+            radioText.text = line ?? "";
+            radioText.maxVisibleCharacters = characters;
+        }
+
+        public void SetVictory(float seconds, int defeated)
+        {
+            int total = Mathf.FloorToInt(seconds);
+            victoryStats.text = $"Time   {total / 60:00}:{total % 60:00}     Enemies defeated   {defeated}";
+        }
         public void SetHint(string text) => hint.text = text;
 
         public void Tick(float elapsed, float dt, bool warning)
         {
+            noticeTime -= dt;
+            if (noticeTime <= 0f && notice.text.Length > 0) notice.text = "";
             hitTime = Mathf.Max(0f, hitTime - dt);
             crosshair.text = hitTime > 0 ? "X" : "+";
             crosshair.color = hitTime > 0 ? Orange : Cyan;

@@ -167,7 +167,7 @@ namespace SecondEarth.Editor
                 if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PathFor(name)) == null)
                     throw new FileNotFoundException("Generated scene is missing.", PathFor(name));
             ValidateLanding();
-            Debug.Log("Second Earth validation passed. Scene order, intro, URP, TMP landing gameplay, and Zone 1 encounter wiring are present.");
+            Debug.Log("Second Earth validation passed. Scene order, intro, URP, TMP landing gameplay, Zone 1 encounter wiring, and Phase 4 placements are present.");
         }
 
         private static void ValidateLanding()
@@ -201,6 +201,9 @@ namespace SecondEarth.Editor
                     surfaces[0].useGeometry != NavMeshCollectGeometry.PhysicsColliders ||
                     surfaces[0].navMeshData == null || AssetDatabase.GetAssetPath(surfaces[0].navMeshData) != NavMeshPath)
                     throw new InvalidOperationException("Mars_Level1 needs one active Zone 1 layout, creature material and collider-baked NavMeshSurface. Run Auto Setup Everything.");
+                if (!zones[0].HasCaptureLayout())
+                    throw new InvalidOperationException("Mars_Level1 needs distinct tower, Outpost A and Zone 2 gate placements in route order. Run Auto Setup Everything.");
+                ValidateCapturePlacement(zones[0], surfaces[0]);
                 if (entry.font == null || entry.profile == null ||
                     !IsUrpShader(entry.lit) || !IsUrpShader(entry.unlit) || !IsUrpShader(entry.particleShader))
                     throw new InvalidOperationException("Mars_Level1 is missing its TMP font, volume profile or valid URP gameplay shaders.");
@@ -208,6 +211,29 @@ namespace SecondEarth.Editor
             finally
             {
                 EditorSceneManager.ClosePreviewScene(preview);
+            }
+        }
+
+        private static void ValidateCapturePlacement(ZoneManager zone, NavMeshSurface surface)
+        {
+            // Validate the saved data explicitly because preview scenes may not register a surface.
+            var data = NavMesh.AddNavMeshData(surface.navMeshData, surface.transform.position, surface.transform.rotation);
+            try
+            {
+                var filter = new NavMeshQueryFilter { agentTypeID = surface.agentTypeID, areaMask = NavMesh.AllAreas };
+                var path = new NavMeshPath();
+                if (!NavMesh.SamplePosition(zone.capturePoint.position, out var tower, 1.5f, filter) ||
+                    !NavMesh.SamplePosition(zone.outpost.position, out var outpost, 1.5f, filter) ||
+                    !NavMesh.CalculatePath(tower.position, outpost.position, filter, path) ||
+                    path.status != NavMeshPathStatus.PathComplete)
+                {
+                    throw new InvalidOperationException($"Zone 1 tower at {zone.capturePoint.position:F2} and Outpost A at " +
+                        $"{zone.outpost.position:F2} must be on connected ground NavMesh. Run Auto Setup Everything to repair them.");
+                }
+            }
+            finally
+            {
+                if (data.valid) data.Remove();
             }
         }
 
@@ -446,11 +472,21 @@ namespace SecondEarth.Editor
                 !required.Any(group => group == route || group.IsChildOf(route) || route.IsChildOf(group)));
             zone.scoutRoutes = optional == null ? new[] { first, second, third } : new[] { first, second, third, optional };
 
-            zone.capturePoint = FindOrCreate(layout, "Future Capture Point", center + new Vector3(8, 0, 18));
-            zone.capturePoint.position = ZoneManager.GroundPoint(terrain, zone.capturePoint.position);
-
             var filter = new NavMeshQueryFilter { agentTypeID = agentType, areaMask = NavMesh.AllAreas };
             foreach (var route in zone.Routes()) SnapRoute(route, terrain, center, filter);
+
+            var legacy = layout.Find("Future Capture Point");
+            if (legacy != null && layout.Find(ZoneOneLayout.TowerMarker) == null) legacy.name = ZoneOneLayout.TowerMarker;
+            zone.capturePoint = Place(ZoneOneLayout.TowerMarker, ZoneOneLayout.Tower, true);
+            zone.outpost = Place(ZoneOneLayout.OutpostMarker, ZoneOneLayout.Outpost, true);
+            zone.laterGate = Place(ZoneOneLayout.GateMarker, ZoneOneLayout.Gate, false);
+
+            Transform Place(string name, Vector3 desired, bool walkable)
+            {
+                var marker = FindOrCreate(layout, name, desired);
+                marker.position = ZoneOneLayout.Resolve(name, terrain, desired, filter, walkable, marker);
+                return marker;
+            }
         }
 
         private static Transform BuildRoute(Transform parent, string name, Vector3 anchor, params Vector2[] offsets)
@@ -565,8 +601,9 @@ namespace SecondEarth.Editor
                     break;
                 }
                 marker.position = repaired ? point : desired;
-                Debug.LogError($"Zone 1 route '{route.name}', waypoint '{marker.name}' could not use {desired:F2}. " +
-                    (repaired ? $"Moved to connected NavMesh at {point:F2}." : "Retained the terrain position. Check the bake near this route."), marker);
+                string location = $"Zone 1 route '{route.name}', waypoint '{marker.name}' at {desired:F2}";
+                if (repaired) Debug.Log($"{location}: repaired to connected NavMesh at {point:F2}.", marker);
+                else Debug.LogError($"{location}: kept the terrain position. Check the bake near this route.", marker);
             }
 
             bool TryPlace(Vector3 candidate, float radius, out Vector3 point)
@@ -582,13 +619,15 @@ namespace SecondEarth.Editor
         [MenuItem("SecondEarth/Spawn Test Enemy", true)]
         private static bool CanSpawnTestEnemy() => EditorApplication.isPlaying && !EditorApplication.isPaused &&
             SceneManager.GetActiveScene().name == "Mars_Level1" && GameManager.Instance != null &&
-            GameManager.Instance.State == GameState.Playing;
+            GameManager.Instance.State == GameState.Playing && FindActiveZone()?.CanSpawnTestEnemy == true;
+
+        private static ZoneManager FindActiveZone() => SceneManager.GetActiveScene().GetRootGameObjects()
+            .Select(root => root.GetComponentInChildren<ZoneManager>()).FirstOrDefault(candidate => candidate != null);
 
         [MenuItem("SecondEarth/Spawn Test Enemy")]
         private static void SpawnTestEnemy()
         {
-            var zone = SceneManager.GetActiveScene().GetRootGameObjects()
-                .Select(root => root.GetComponentInChildren<ZoneManager>()).FirstOrDefault(candidate => candidate != null);
+            var zone = FindActiveZone();
             if (zone == null || !zone.SpawnTestEnemy())
                 Debug.Log("Test Scout needs a live player and an open NavMesh position nearby.");
         }
