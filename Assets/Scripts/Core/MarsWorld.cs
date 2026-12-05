@@ -18,13 +18,15 @@ namespace SecondEarth.Core
         private readonly Shader lit;
         private readonly Shader unlit;
         private readonly Shader terrainShader;
+        private readonly Shader particleShader;
 
-        public MarsWorld(Transform root, Shader lit, Shader unlit, Shader terrainShader = null)
+        public MarsWorld(Transform root, Shader lit, Shader unlit, Shader terrainShader = null, Shader particleShader = null)
         {
             this.root = root;
             this.lit = lit;
-            this.unlit = unlit;
+            this.unlit = unlit != null ? unlit : lit;
             this.terrainShader = terrainShader;
+            this.particleShader = particleShader != null ? particleShader : lit;
         }
 
         public Camera MakeCamera(VolumeProfile profile)
@@ -173,7 +175,11 @@ namespace SecondEarth.Core
                 image.SetPixel(x, y, Color.Lerp(ground, new Color(0.76f, 0.86f, 0.90f), Mathf.Max(polar, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.58f, 0.89f, clouds)))) * shade);
             }
             image.Apply();
-            earth.SetTexture("_BaseMap", image);
+            if (earth != null)
+            {
+                if (earth.HasProperty("_BaseMap")) earth.SetTexture("_BaseMap", image);
+                else if (earth.HasProperty("_MainTex")) earth.SetTexture("_MainTex", image);
+            }
             if (orbit)
             {
                 Primitive("Earth", PrimitiveType.Sphere, Vector3.zero, Vector3.one * 10, earth);
@@ -182,9 +188,17 @@ namespace SecondEarth.Core
                     Primitive("Star", PrimitiveType.Sphere, new Vector3(Range(-42, 42), Range(-26, 26), 22), Vector3.one * Range(0.04f, 0.15f), stars);
                 return;
             }
-            if (skyShader != null)
+            var skyMaterial = skyShader != null
+                ? new Material(skyShader)
+                : MaterialFor(new Color(0.25f, 0.09f, 0.13f), 1.4f);
+            // The custom shader already renders the back faces of the dome.
+            // A Lit fallback needs its culling flipped to render from the inside.
+            if (skyMaterial != null && skyShader == null && skyMaterial.HasProperty("_Cull"))
+                skyMaterial.SetFloat("_Cull", (float)CullMode.Front);
+            if (skyMaterial != null)
             {
-                var dome = Primitive("Mars Sky", PrimitiveType.Sphere, Vector3.zero, Vector3.one * 1120, new Material(skyShader));
+                var dome = Primitive("Mars Sky", PrimitiveType.Sphere, Vector3.zero, Vector3.one * 1120, skyMaterial);
+                dome.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
                 Object.Destroy(dome.GetComponent<Collider>());
             }
             Primitive("Earth", PrimitiveType.Sphere, new Vector3(56, 69, 218), Vector3.one * 32, earth);
@@ -213,7 +227,8 @@ namespace SecondEarth.Core
             var shape = cloud.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
             shape.scale = dimensions;
-            cloud.GetComponent<ParticleSystemRenderer>().sharedMaterial = MaterialFor(color, flat: true);
+            var material = CreateMaterial(particleShader, particleShader == lit ? color : Color.white);
+            if (material != null) cloud.GetComponent<ParticleSystemRenderer>().sharedMaterial = material;
             cloud.Play();
             return cloud;
         }
@@ -244,15 +259,20 @@ namespace SecondEarth.Core
             item.transform.SetParent(root);
             item.transform.position = position;
             item.transform.localScale = scale;
-            item.GetComponent<Renderer>().sharedMaterial = material;
+            if (material != null) item.GetComponent<Renderer>().sharedMaterial = material;
             return item;
         }
 
         private Material MaterialFor(Color color, float glow = 0, bool flat = false)
+            => CreateMaterial(flat ? unlit : lit, color, glow);
+
+        private static Material CreateMaterial(Shader shader, Color color, float glow = 0)
         {
-            var material = new Material(flat ? unlit : lit);
-            material.SetColor("_BaseColor", color);
-            if (glow > 0)
+            if (shader == null) return null;
+            var material = new Material(shader);
+            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
+            else if (material.HasProperty("_Color")) material.SetColor("_Color", color);
+            if (glow > 0 && material.HasProperty("_EmissionColor"))
             {
                 material.EnableKeyword("_EMISSION");
                 material.SetColor("_EmissionColor", color * glow);

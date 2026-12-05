@@ -17,8 +17,9 @@ namespace SecondEarth.UI
         public RectTransform Root { get; }
         private readonly TMP_FontAsset font;
         private readonly Sprite rounded;
+        private readonly Material panelFallback;
 
-        public UiKit(Transform owner, TMP_FontAsset font)
+        public UiKit(Transform owner, TMP_FontAsset font, Shader uiShader = null)
         {
             this.font = font;
             var host = new GameObject("Screen UI", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -30,6 +31,11 @@ namespace SecondEarth.UI
             scaler.matchWidthOrHeight = 0.55f;
             Root = (RectTransform)host.transform;
             rounded = RoundedSprite();
+            if (uiShader != null && uiShader.name != "UI/Default")
+            {
+                panelFallback = new Material(uiShader);
+                host.AddComponent<UiMaterialLifetime>().Material = panelFallback;
+            }
             if (EventSystem.current == null)
             {
                 var input = new GameObject("UI Event System", typeof(EventSystem));
@@ -52,6 +58,7 @@ namespace SecondEarth.UI
         {
             var image = Box(parent, "Panel", anchor, position, size).gameObject.AddComponent<Image>();
             image.color = color;
+            if (panelFallback != null) image.material = panelFallback;
             image.raycastTarget = false;
             if (round)
             {
@@ -167,6 +174,14 @@ namespace SecondEarth.UI
             return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100, 0,
                 SpriteMeshType.FullRect, new Vector4(10, 10, 10, 10));
         }
+    }
+
+    // Releases the shared panel fallback when the generated canvas is destroyed.
+    internal sealed class UiMaterialLifetime : MonoBehaviour
+    {
+        public Material Material { private get; set; }
+
+        private void OnDestroy() => Destroy(Material);
     }
 
     // Gives enabled buttons subtle hover motion and audio feedback.

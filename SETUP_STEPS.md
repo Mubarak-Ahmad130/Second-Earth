@@ -16,9 +16,10 @@ milestones.
    `Assets/SecondEarthGenerated/Scenes`, assigns the URP Volume profile and
    cinematic shot data, generates the lander and colonist prefabs, and bakes
    navigation for the terrain. Each scene builds its presentation when it starts.
-   The generator attempts to import Unity's bundled TextMeshPro Essential
-   Resources when they are missing. If Unity opens the TMP Importer, choose
-   **Import TMP Essentials**, let it finish, and rerun setup.
+   If TextMeshPro Essential Resources are missing, setup imports Unity's
+   bundled package and resumes automatically when the import finishes. The
+   Console identifies individual missing assets or shaders and reports shader
+   fallbacks.
 4. Run **SecondEarth → Validate Project**. Check the Console for the validation
    message and for compilation warnings or errors.
 5. With `MainMenu` open, press Play. Test the checklist below before merging.
@@ -26,11 +27,12 @@ milestones.
    scene. The route seed and landmark positions are in `MarsWorld.cs`.
 
 For unattended generation and validation on an activated editor, run these from
-the project root, replacing `/path/to/Unity`:
+the project root, replacing `/path/to/Unity`. The first command exits after
+setup completes, including any deferred TMP import:
 
 ```bash
-/path/to/Unity -batchmode -nographics -quit -projectPath "$PWD" \
-  -executeMethod SecondEarth.Editor.SecondEarthSetup.AutoSetupEverything \
+/path/to/Unity -batchmode -nographics -projectPath "$PWD" \
+  -executeMethod SecondEarth.Editor.SecondEarthSetup.AutoSetupBatch \
   -logFile /tmp/second-earth-setup.log
 /path/to/Unity -batchmode -nographics -quit -projectPath "$PWD" \
   -executeMethod SecondEarth.Editor.SecondEarthSetup.ValidateProject \

@@ -16,7 +16,7 @@ namespace SecondEarth.Core
         [Tooltip("Selects which scene flow this entry point runs.")]
         public SceneKind kind;
         [Tooltip("URP shaders referenced explicitly so player builds retain them.")]
-        public Shader lit, unlit, sky, terrainShader;
+        public Shader lit, unlit, sky, terrainShader, particleShader, uiShader;
         [Tooltip("TextMeshPro font shared by menus and cinematic subtitles.")]
         public TMP_FontAsset font;
         [Tooltip("Cinematic post-processing profile.")]
@@ -32,8 +32,8 @@ namespace SecondEarth.Core
         {
             sceneStart = Time.unscaledTime;
             var game = GameManager.Ensure();
-            var world = new MarsWorld(transform, lit, unlit, terrainShader);
-            var ui = new UiKit(transform, font);
+            var world = new MarsWorld(transform, lit, unlit, terrainShader, particleShader);
+            var ui = new UiKit(transform, font, uiShader);
             view = world.MakeCamera(profile);
             switch (kind)
             {
@@ -98,7 +98,7 @@ namespace SecondEarth.Core
             var mars = new GameObject("Mars Landing");
             mars.transform.SetParent(transform, false);
             new MarsWorld(space.transform, lit, unlit).Sky(true);
-            var world = new MarsWorld(mars.transform, lit, unlit, terrainShader);
+            var world = new MarsWorld(mars.transform, lit, unlit, terrainShader, particleShader);
             world.Build();
             world.Sky(false, sky);
             var landing = MarsWorld.Landmarks[0];

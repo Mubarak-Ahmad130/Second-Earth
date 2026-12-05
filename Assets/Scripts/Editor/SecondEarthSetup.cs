@@ -24,22 +24,78 @@ namespace SecondEarth.Editor
         private const string NavMeshPath = Output + "/MarsNavigation.asset";
         private const string TerrainPath = Output + "/MarsHeights.asset";
         private const string Props = Output + "/Prefabs";
+        private const string TmpSettingsPath = "Assets/TextMesh Pro/Resources/TMP Settings.asset";
+        private const string TmpFontPath = "Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
+        private const string TmpPackageName = "TMP Essential Resources";
+        private const string TmpArchive = "Package Resources/" + TmpPackageName + ".unitypackage";
+        private const string UrpShaders = "Packages/com.unity.render-pipelines.universal/Shaders/";
+        private const string MarsSkyPath = "Assets/Shaders/MarsDusk.shader";
+        private static bool importingTmp;
         private static readonly string[] Names = { "MainMenu", "Cutscene_Intro", "Mars_Level1", "Cutscene_Ending" };
 
         [MenuItem("SecondEarth/Auto Setup Everything")]
-        public static void AutoSetupEverything()
+        public static void AutoSetupEverything() => RequestSetup(Names[0]);
+
+        [MenuItem("SecondEarth/Rebuild Zone Layout")]
+        public static void RebuildZoneLayout() => RequestSetup("Mars_Level1");
+
+        // The batch process stays alive for the deferred TMP import and exits after setup.
+        public static void AutoSetupBatch() => RequestSetup(Names[0], exitWhenDone: true);
+
+        private static void RequestSetup(string finalScene, bool exitWhenDone = false)
         {
+            if (importingTmp) return;
             if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+
+            try
+            {
+                var font = FindFont(reportMissing: true);
+                if (font != null)
+                    FinishSetup(font, finalScene, exitWhenDone);
+                else
+                    ImportTmp(result => FinishSetup(result, finalScene, exitWhenDone));
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                if (exitWhenDone) EditorApplication.Exit(1);
+            }
+        }
+
+        private static void FinishSetup(TMP_FontAsset font, string finalScene, bool exitWhenDone)
+        {
+            try
+            {
+                if (font != null) Generate(font, finalScene);
+                if (exitWhenDone) EditorApplication.Exit(font != null ? 0 : 1);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                if (exitWhenDone) EditorApplication.Exit(1);
+            }
+        }
+
+        private static void Generate(TMP_FontAsset font, string finalScene)
+        {
             EnsureFolder("Assets", "SecondEarthGenerated");
             EnsureFolder(Output, "Scenes");
             EnsureTagsAndLayers();
-            var font = FindFont();
-            var lit = Shader.Find("Universal Render Pipeline/Lit");
-            var unlit = Shader.Find("Universal Render Pipeline/Unlit");
-            var sky = Shader.Find("Second Earth/Mars Dusk");
-            var terrainShader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
-            if (font == null || lit == null || unlit == null || sky == null || terrainShader == null)
-                throw new InvalidOperationException("Setup needs TextMeshPro essential resources and the URP and Mars shaders.");
+
+            var urpLit = FindShader("Universal Render Pipeline/Lit", UrpShaders + "Lit.shader");
+            var urpUnlit = FindShader("Universal Render Pipeline/Unlit", UrpShaders + "Unlit.shader");
+            var urpParticles = FindShader("Universal Render Pipeline/Particles/Unlit", UrpShaders + "Particles/ParticlesUnlit.shader");
+            var pipelineDefault = GraphicsSettings.currentRenderPipeline?.defaultMaterial?.shader;
+            if (pipelineDefault != null && ShaderUtil.ShaderHasError(pipelineDefault))
+                pipelineDefault = null;
+            var lit = urpLit ?? pipelineDefault ?? urpUnlit ?? urpParticles;
+            if (lit != null && urpLit == null)
+                Debug.Log($"Second Earth setup: using '{lit.name}' in place of URP/Lit.");
+            var unlit = urpUnlit ?? lit;
+            var particles = urpParticles ?? lit;
+            var sky = FindShader("Second Earth/Mars Dusk", MarsSkyPath);
+            var terrain = FindShader("Universal Render Pipeline/Terrain/Lit", UrpShaders + "Terrain/TerrainLit.shader") ?? lit;
+            var ui = FindShader("UI/Default") ?? FindShader("Sprites/Default") ?? lit;
 
             EnsureFolder(Output, "Prefabs");
             BuildPrefabs(lit, unlit);
@@ -60,7 +116,9 @@ namespace SecondEarth.Editor
                 entry.unlit = unlit;
                 entry.profile = volume;
                 entry.sky = sky;
-                entry.terrainShader = terrainShader;
+                entry.terrainShader = terrain;
+                entry.particleShader = particles;
+                entry.uiShader = ui;
                 entry.intro = i == 1 ? intro : null;
                 if (entry.kind == PhaseOneScene.SceneKind.Landing) BakeLandingNavigation(entry.gameObject);
                 EditorSceneManager.MarkSceneDirty(scene);
@@ -71,16 +129,7 @@ namespace SecondEarth.Editor
             RegisterBuildScenes();
             AssetDatabase.SaveAssets();
             ValidateProject();
-            EditorSceneManager.OpenScene(PathFor(Names[0]));
-        }
-
-        [MenuItem("SecondEarth/Rebuild Zone Layout")]
-        public static void RebuildZoneLayout()
-        {
-            AutoSetupEverything();
-            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PathFor("Mars_Level1")) != null
-                && EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-                EditorSceneManager.OpenScene(PathFor("Mars_Level1"));
+            EditorSceneManager.OpenScene(PathFor(finalScene));
         }
 
         [MenuItem("SecondEarth/Validate Project")]
@@ -101,7 +150,7 @@ namespace SecondEarth.Editor
                 AssetDatabase.LoadAssetAtPath<GameObject>(Props + "/Ares Lander.prefab") == null ||
                 AssetDatabase.LoadAssetAtPath<GameObject>(Props + "/Colonist.prefab") == null)
                 throw new InvalidOperationException("Navigation and cinematic prefabs must be generated.");
-            if (FindFont(false) == null) throw new InvalidOperationException("TextMeshPro essential font is missing.");
+            if (FindFont(reportMissing: true) == null) throw new InvalidOperationException("TextMeshPro Essential Resources could not be validated.");
             foreach (string name in Names)
                 if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PathFor(name)) == null)
                     throw new FileNotFoundException("Generated scene is missing.", PathFor(name));
@@ -115,18 +164,91 @@ namespace SecondEarth.Editor
             if (!AssetDatabase.IsValidFolder($"{parent}/{name}")) AssetDatabase.CreateFolder(parent, name);
         }
 
-        private static TMP_FontAsset FindFont(bool import = true)
+        private static Shader FindShader(string name, string assetPath = null)
         {
-            var settings = Resources.Load<TMP_Settings>("TMP Settings");
-            var font = settings != null ? TMP_Settings.defaultFontAsset : null;
-            if (font != null || !import) return font;
-            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/com.unity.ugui/package.json");
-            if (package == null) return null;
-            var resources = Directory.GetFiles(package.resolvedPath, "*Essential Resources.unitypackage", SearchOption.AllDirectories);
-            if (resources.Length == 0) return null;
-            AssetDatabase.ImportPackage(resources[0], false);
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-            return Resources.Load<TMP_Settings>("TMP Settings") != null ? TMP_Settings.defaultFontAsset : null;
+            var shader = assetPath != null ? AssetDatabase.LoadAssetAtPath<Shader>(assetPath) : null;
+            if (shader == null) shader = Shader.Find(name);
+            string location = assetPath == null ? $"'{name}'" : $"'{name}' at '{assetPath}'";
+            if (shader == null)
+                Debug.LogError($"Second Earth setup: shader {location} was not found. Setup will use the available fallback.");
+            else if (ShaderUtil.ShaderHasError(shader))
+            {
+                Debug.LogError($"Second Earth setup: shader {location} has compilation errors. Setup will use the available fallback.");
+                shader = null;
+            }
+            return shader;
+        }
+
+        private static TMP_FontAsset FindFont(bool reportMissing)
+        {
+            var settings = TMP_Settings.LoadDefaultSettings();
+            if (settings == null)
+            {
+                if (reportMissing)
+                    Debug.LogError($"Second Earth setup: TMP Settings could not be loaded from Resources ('{TmpSettingsPath}').");
+                return null;
+            }
+
+            var font = TMP_Settings.defaultFontAsset;
+            if (font != null) return font;
+            if (reportMissing)
+                Debug.LogError($"Second Earth setup: '{AssetDatabase.GetAssetPath(settings)}' has no default TMP font. Checking '{TmpFontPath}'.");
+            font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(TmpFontPath);
+            if (font == null && reportMissing)
+                Debug.LogError($"Second Earth setup: TMP font asset '{TmpFontPath}' was not found.");
+            return font;
+        }
+
+        private static void ImportTmp(Action<TMP_FontAsset> onFinished)
+        {
+            const string manifest = "Packages/com.unity.ugui/package.json";
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(manifest);
+            string archive = Path.GetFullPath(Path.Combine(package?.resolvedPath ?? "Packages/com.unity.ugui", TmpArchive));
+            if (!File.Exists(archive))
+            {
+                Debug.LogError($"Second Earth setup: TMP import archive '{archive}' was not found. Check that '{manifest}' is installed.");
+                onFinished(null);
+                return;
+            }
+
+            void Detach()
+            {
+                AssetDatabase.importPackageCompleted -= Imported;
+                AssetDatabase.importPackageFailed -= Failed;
+                AssetDatabase.importPackageCancelled -= Cancelled;
+                importingTmp = false;
+            }
+
+            void Imported(string name)
+            {
+                if (name != TmpPackageName) return;
+                Detach();
+                EditorApplication.delayCall += () => onFinished(FindFont(reportMissing: true));
+            }
+
+            void Failed(string name, string message)
+            {
+                if (name != TmpPackageName) return;
+                Detach();
+                Debug.LogError($"Second Earth setup: could not import '{archive}': {message}");
+                onFinished(null);
+            }
+
+            void Cancelled(string name) => Failed(name, "import cancelled");
+
+            importingTmp = true;
+            AssetDatabase.importPackageCompleted += Imported;
+            AssetDatabase.importPackageFailed += Failed;
+            AssetDatabase.importPackageCancelled += Cancelled;
+            try
+            {
+                UnityEditor.AssetPackage.Package.Import(archive, interactive: false);
+            }
+            catch
+            {
+                Detach();
+                throw;
+            }
         }
 
         private static void RegisterBuildScenes()
@@ -170,7 +292,8 @@ namespace SecondEarth.Editor
                     string path = $"{Props}/{prefab.name}.prefab";
                     if (AssetDatabase.LoadAssetAtPath<GameObject>(path) != null) continue;
                     var renderers = prefab.GetComponentsInChildren<Renderer>();
-                    foreach (var material in renderers.Select(renderer => renderer.sharedMaterial).Distinct())
+                    foreach (var material in renderers.Select(renderer => renderer.sharedMaterial)
+                        .Where(material => material != null && !EditorUtility.IsPersistent(material)).Distinct())
                     {
                         string materialPath = AssetDatabase.GenerateUniqueAssetPath($"{Props}/{prefab.name} Material.mat");
                         AssetDatabase.CreateAsset(material, materialPath);
