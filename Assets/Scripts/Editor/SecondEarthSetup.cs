@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using SecondEarth.Core;
 using SecondEarth.Cutscene;
+using SecondEarth.Player;
 using TMPro;
 using Unity.AI.Navigation;
 using UnityEditor;
@@ -14,7 +15,7 @@ using UnityEngine.SceneManagement;
 
 namespace SecondEarth.Editor
 {
-    // Generates the Phase 1 scenes and checks their assets from the menu or batch mode.
+    // Generates the campaign scenes and checks their assets from the menu or batch mode.
     public static class SecondEarthSetup
     {
         private const string Output = "Assets/SecondEarthGenerated";
@@ -120,7 +121,11 @@ namespace SecondEarth.Editor
                 entry.particleShader = particles;
                 entry.uiShader = ui;
                 entry.intro = i == 1 ? intro : null;
-                if (entry.kind == PhaseOneScene.SceneKind.Landing) BakeLandingNavigation(entry.gameObject);
+                if (entry.kind == PhaseOneScene.SceneKind.Landing)
+                {
+                    if (entry.GetComponent<LandingGameplay>() == null) entry.gameObject.AddComponent<LandingGameplay>();
+                    BakeLandingNavigation(entry.gameObject);
+                }
                 EditorSceneManager.MarkSceneDirty(scene);
                 if (!EditorSceneManager.SaveScene(scene, path))
                     throw new IOException($"Could not write scene {path}.");
@@ -154,8 +159,43 @@ namespace SecondEarth.Editor
             foreach (string name in Names)
                 if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PathFor(name)) == null)
                     throw new FileNotFoundException("Generated scene is missing.", PathFor(name));
-            Debug.Log("Second Earth Phase 1 validation passed. Scene order, intro shots, URP, Volume profile and TMP font are present.");
+            ValidateLanding();
+            Debug.Log("Second Earth validation passed. Scene order, intro, URP, TMP and landing gameplay wiring are present.");
         }
+
+        private static void ValidateLanding()
+        {
+            var playerSettings = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset").FirstOrDefault();
+            if (playerSettings == null ||
+                new SerializedObject(playerSettings).FindProperty("activeInputHandler")?.intValue != 1)
+                throw new InvalidOperationException("Active Input Handling must be set to Input System Package (New).");
+
+            var preview = EditorSceneManager.OpenPreviewScene(PathFor("Mars_Level1"));
+            try
+            {
+                var entries = preview.GetRootGameObjects()
+                    .SelectMany(root => root.GetComponentsInChildren<PhaseOneScene>(true)).ToArray();
+                var layouts = preview.GetRootGameObjects()
+                    .SelectMany(root => root.GetComponentsInChildren<LandingGameplay>(true)).ToArray();
+                if (entries.Length != 1 || entries[0].kind != PhaseOneScene.SceneKind.Landing ||
+                    layouts.Length != 1 || layouts[0].gameObject != entries[0].gameObject ||
+                    !layouts[0].enabled || !layouts[0].gameObject.activeInHierarchy || !layouts[0].HasCompleteLayout())
+                    throw new InvalidOperationException("Mars_Level1 requires one active landing entry with a spawn, station and all three pickup types in both areas.");
+
+                var entry = entries[0];
+                if (entry.font == null || entry.profile == null ||
+                    !IsUrpShader(entry.lit) || !IsUrpShader(entry.unlit) || !IsUrpShader(entry.particleShader))
+                    throw new InvalidOperationException("Mars_Level1 is missing its TMP font, volume profile or valid URP gameplay shaders.");
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
+        }
+
+        private static bool IsUrpShader(Shader shader) =>
+            shader != null && shader.name.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal)
+                && !ShaderUtil.ShaderHasError(shader);
 
         private static string PathFor(string name) => $"{Scenes}/{name}.unity";
 

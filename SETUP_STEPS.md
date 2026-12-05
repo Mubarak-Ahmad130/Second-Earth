@@ -1,9 +1,8 @@
-# Second Earth · Phase 1
+# Second Earth
 
-This branch establishes the main menu, intro, landing handoff, and ending scene. The
-landing scene currently displays the first objective and records an arrival
-checkpoint. Player controls, equipment collection, combat, and capture are later
-milestones.
+Phase 2 adds the playable Mars landing, third-person controls, rifle, pickups,
+and survival HUD. The landing scene builds its gameplay objects after generating
+the terrain and continues to use the Phase 1 arrival checkpoint.
 
 ## Setup
 
@@ -16,6 +15,8 @@ milestones.
    `Assets/SecondEarthGenerated/Scenes`, assigns the URP Volume profile and
    cinematic shot data, generates the lander and colonist prefabs, and bakes
    navigation for the terrain. Each scene builds its presentation when it starts.
+   In `Mars_Level1`, the `LandingGameplay` component supplies the player spawn,
+   refill station, and pickup positions. Setup preserves the layout when rerun.
    If TextMeshPro Essential Resources are missing, setup imports Unity's
    bundled package and resumes automatically when the import finishes. The
    Console identifies individual missing assets or shaders and reports shader
@@ -57,3 +58,57 @@ setup completes, including any deferred TMP import:
    navigation buttons. In a standalone build, also verify **Quit** from the menu.
 6. Check the Console during each transition. Report any pink materials, missing
    glyphs, errors, or warnings before integrating the branch.
+
+
+## Phase 2 Editor validation
+
+Run these checks in **Unity 6000.6.0f1** after Git LFS has hydrated the project.
+Keep the Phase 1 checklist above for menu, intro, ending and save regressions.
+
+1. Run **Auto Setup Everything** twice, then **Validate Project**. The Console
+   should have zero errors and warnings through import, generation, and Play
+   Mode. Open `Mars_Level1` and check that there is one `LandingGameplay`
+   component with six placements. Press Play and confirm one active camera,
+   Audio Listener, player and HUD. Check world materials and weapon effects for
+   pink surfaces.
+2. From `MainMenu`, start a New Game and watch through the landing. Repeat using
+   each skip control. Confirm the player spawns outside the lander, the cursor
+   locks, health and oxygen start at 100, ammo starts at 30 / 90, and the
+   objective reads **Collect your gear**. Return to the menu and check Continue.
+3. On the flat trail, time a 20 m walk (5 s) and a 21 m sprint (3 s). Verify
+   diagonal movement is normalized. Check mouse look, smooth turning, limb
+   animation, Space jump, and C crouch. Test standing up under low cover and
+   crossing the landing site's slopes. Orbit and aim with RMB next to basalt,
+   the lander, a habitat and a steep slope. The view should pull inward in
+   tight spaces and recover smoothly when clear.
+4. Hold LMB and verify magazine decrement, rate limiting, tracer, muzzle flash,
+   impact sparks, shot audio and recoil. Shoot a temporary collider with a
+   component implementing `SecondEarth.Combat.IDamageable` that logs the
+   incoming amount and returns true. Check for 18 damage and a hit marker on
+   accepted hits. Place a rock between the rifle and the target and verify
+   cover blocks the hit. Exhaust the magazine, press R, and check 30 rounds
+   transfer from reserve after 1.25 s. Repeat with fewer than 30 reserve rounds
+   and verify no fire during reload or at zero magazine.
+5. Collect the three landing supplies with E. Confirm +30 reserve, +1 medkit,
+   and +1 oxygen tank, along with a collect sound and pickup removal. Confirm
+   the objective changes to **Explore Zone 1** and find one of each pickup type
+   along the trail and in Zone 1. Check counters with Tab. At less than full
+   oxygen, use F and verify +40 capped at 100. After taking damage, use Q
+   and verify +35 HP capped at 100. Q and F should preserve the item when the
+   corresponding stat is full.
+6. Outside the safe station, measure the oxygen delta over 10 seconds of
+   uninterrupted idle, walk, sprint, and continuous fire while moving. Expect
+   approximately 2%, 4%, 8%, and 10% respectively. Firing counts as combat for
+   one second after each shot. Below 25%, verify the red pulse and repeating
+   beep. At zero, check that health falls by 5 HP/s. Enter the cyan station and
+   verify +10%/s to 100% and that suffocation stops. Disable the runtime station
+   component in the Inspector and confirm refill stops. Allow suffocation to
+   kill the player and verify Game Over, blocked controls and checkpoint restart.
+7. Press Esc during reload and while oxygen is low. Verify oxygen, health,
+   reload, recoil, hit marker, shots and pickup animation freeze until Resume.
+   Check Settings controls, Esc back from Settings, Resume, and Main Menu.
+   Verify cursor state after each transition and that clicking Resume does
+   not fire the rifle. Check the HUD at both 16:9 and a narrower aspect ratio.
+8. Smoke-test a standalone desktop build through new game, landing, collection,
+   combat, station refill, and the return to the main menu. Check the Player
+   log for errors or warnings and verify visual effects survive shader stripping.

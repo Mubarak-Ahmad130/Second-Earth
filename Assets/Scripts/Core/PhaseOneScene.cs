@@ -1,4 +1,5 @@
 using SecondEarth.Cutscene;
+using SecondEarth.Player;
 using SecondEarth.Save;
 using SecondEarth.UI;
 using TMPro;
@@ -50,15 +51,12 @@ namespace SecondEarth.Core
                     StartIntro(ui);
                     break;
                 case SceneKind.Landing:
-                    game.SetState(GameState.Playing);
                     world.Build();
                     world.Sky(false, sky);
                     world.Ship(MarsWorld.Landmarks[0]);
-                    world.Soldier(MarsWorld.Landmarks[0] + new Vector3(0, 0, -6));
-                    PointCamera(new Vector3(5, 5, -44), new Vector3(-2, 1, -31));
-                    if (game.CheckpointId == null)
-                        SaveManager.Write(new SaveManager.Checkpoint { id = "arrival" });
-                    ShowLanding(ui);
+                    var landing = GetComponent<LandingGameplay>();
+                    if (landing == null) landing = gameObject.AddComponent<LandingGameplay>();
+                    landing.Build(world, view, ui, lit, unlit, particleShader);
                     break;
                 case SceneKind.Ending:
                     game.SetState(GameState.Victory);
@@ -111,15 +109,6 @@ namespace SecondEarth.Core
             var dust = world.ParticleCloud("Landing Dust", landing, new Vector3(7, 0.3f, 7), 0, new Color(0.73f, 0.31f, 0.13f));
             thruster.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             StartCoroutine(new CutsceneManager(ui, view, space, mars, ship, soldier, thruster, dust, landing).Run(intro));
-        }
-
-        private static void ShowLanding(UiKit ui)
-        {
-            var panel = ui.Panel(ui.Root, new Vector2(0, 1), new Vector2(236, -83), new Vector2(400, 106), UiKit.Ink);
-            ui.Text(panel.transform, "ARRIVAL", new Vector2(0.5f, 0.5f), new Vector2(0, 21), new Vector2(350, 28), 17, UiKit.Cyan);
-            ui.Text(panel.transform, "Collect your gear.", new Vector2(0.5f, 0.5f), new Vector2(0, -15), new Vector2(350, 41), 28, UiKit.White);
-            ui.Button(ui.Root, "Main Menu", new Vector2(0, 0), new Vector2(134, 49), 205,
-                () => GameManager.Instance.Load("MainMenu"));
         }
 
         private static void ShowEnding(UiKit ui)

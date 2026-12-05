@@ -24,6 +24,7 @@ namespace SecondEarth.Core
             Register("hatch", 0.8f, 130, 48, 0.26f);
             Register("rifle", 0.22f, 115, 42, 0.8f);
             Register("reload", 0.23f, 390, 125, 0.5f);
+            Register("pickup", 0.20f, 510, 1160, 0.05f);
             Register("footstep", 0.14f, 78, 50, 0.7f);
             Register("growl", 0.68f, 95, 37, 0.24f);
             Register("oxygen", 0.24f, 880, 840, 0.04f);
