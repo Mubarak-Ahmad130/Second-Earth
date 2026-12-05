@@ -131,8 +131,7 @@ namespace SecondEarth.Editor
                 if (entry.kind == PhaseOneScene.SceneKind.Landing)
                 {
                     if (entry.GetComponent<LandingGameplay>() == null) entry.gameObject.AddComponent<LandingGameplay>();
-                    var zone = BuildZone(entry.transform, scout, warrior, creatureMaterial);
-                    BakeLandingNavigation(entry.gameObject, zone);
+                    BakeLandingNavigation(entry.gameObject, scout, warrior, creatureMaterial);
                 }
                 EditorSceneManager.MarkSceneDirty(scene);
                 if (!EditorSceneManager.SaveScene(scene, path))
@@ -370,21 +369,30 @@ namespace SecondEarth.Editor
         {
             string path = $"{Enemies}/{name}.asset";
             var config = AssetDatabase.LoadAssetAtPath<EnemyConfig>(path);
-            if (config != null) return config;
-            config = ScriptableObject.CreateInstance<EnemyConfig>();
-            config.body = body;
+            if (config != null && config.IsValid && config.body == body) return config;
+            var defaults = ScriptableObject.CreateInstance<EnemyConfig>();
+            defaults.body = body;
             if (body == EnemyConfig.Body.Warrior)
             {
-                config.health = 100f;
-                config.damage = 18f;
-                config.speed = 3f;
-                config.acceleration = 7f;
-                config.sightRange = 12f;
-                config.attackRange = 2.05f;
-                config.windup = 0.82f;
-                config.cooldown = 1.75f;
+                defaults.health = 100f;
+                defaults.damage = 18f;
+                defaults.speed = 3f;
+                defaults.acceleration = 7f;
+                defaults.sightRange = 12f;
+                defaults.attackRange = 2.05f;
+                defaults.windup = 0.82f;
+                defaults.cooldown = 1.75f;
             }
-            AssetDatabase.CreateAsset(config, path);
+            if (config == null)
+            {
+                AssetDatabase.CreateAsset(defaults, path);
+                return defaults;
+            }
+
+            Debug.LogError($"Zone 1 config '{path}' had invalid {body} settings. Restored its defaults.", config);
+            EditorUtility.CopySerialized(defaults, config);
+            EditorUtility.SetDirty(config);
+            UnityEngine.Object.DestroyImmediate(defaults);
             return config;
         }
 
@@ -408,35 +416,53 @@ namespace SecondEarth.Editor
             return material;
         }
 
-        private static ZoneManager BuildZone(Transform landing, EnemyConfig scout, EnemyConfig warrior, Material material)
+        private static void BuildZone(Transform landing, Terrain terrain, int agentType,
+            EnemyConfig scout, EnemyConfig warrior, Material material)
         {
             var zone = landing.GetComponent<ZoneManager>();
             if (zone == null) zone = landing.gameObject.AddComponent<ZoneManager>();
-            if (zone.scout == null) zone.scout = scout;
-            if (zone.warrior == null) zone.warrior = warrior;
+            zone.enabled = true;
+            if (zone.scout == null || !zone.scout.IsValid || zone.scout.body != EnemyConfig.Body.Scout) zone.scout = scout;
+            if (zone.warrior == null || !zone.warrior.IsValid || zone.warrior.body != EnemyConfig.Body.Warrior) zone.warrior = warrior;
             zone.creatureMaterial = material;
+
             var layout = FindOrCreate(landing, "Zone 1");
-            if (zone.scoutRoutes == null || zone.scoutRoutes.Length == 0)
-                zone.scoutRoutes = new[]
-                {
-                    BuildRoute(layout, "Scout 1", new Vector3(-12, 0, -19), new Vector3(-16, 0, -19), new Vector3(-14, 0, -16)),
-                    BuildRoute(layout, "Scout 2", new Vector3(-23, 0, -9), new Vector3(-25, 0, -7), new Vector3(-21, 0, -6)),
-                    BuildRoute(layout, "Scout 3", new Vector3(-28, 0, 3), new Vector3(-26, 0, 6), new Vector3(-23, 0, 4))
-                };
-            if (zone.warriorRoute == null)
-                zone.warriorRoute = BuildRoute(layout, "Warrior", new Vector3(-20, 0, 15), new Vector3(-22, 0, 18), new Vector3(-17, 0, 19));
-            if (zone.capturePoint == null)
-                zone.capturePoint = FindOrCreate(layout, "Future Capture Point", new Vector3(-19, 0, 18));
-            if (!zone.HasCompleteLayout())
-                throw new InvalidOperationException("Zone 1 requires three or four distinct Scout routes and one Warrior route, each with at least two waypoints.");
-            return zone;
+            var landingSite = MarsWorld.Landmarks[0];
+            var center = MarsWorld.Landmarks[1];
+            var first = BuildRoute(layout, "Scout 1", landingSite,
+                new Vector2(-12, 15), new Vector2(-16, 15), new Vector2(-14, 18));
+            var second = BuildRoute(layout, "Scout 2", center,
+                new Vector2(4, -9), new Vector2(2, -7), new Vector2(6, -6));
+            var third = BuildRoute(layout, "Scout 3", center,
+                new Vector2(-1, 3), new Vector2(1, 6), new Vector2(4, 4));
+            var previousWarrior = zone.warriorRoute;
+            zone.warriorRoute = BuildRoute(layout, "Warrior", center,
+                new Vector2(7, 15), new Vector2(5, 18), new Vector2(10, 19));
+
+            // Rebuild the required references even if a previous setup left a partial array.
+            var required = new[] { first, second, third, zone.warriorRoute };
+            var optional = zone.scoutRoutes?.FirstOrDefault(route => route != null && route.IsChildOf(landing) &&
+                route.childCount >= 2 && route != previousWarrior && route != zone.capturePoint &&
+                !required.Any(group => group == route || group.IsChildOf(route) || route.IsChildOf(group)));
+            zone.scoutRoutes = optional == null ? new[] { first, second, third } : new[] { first, second, third, optional };
+
+            zone.capturePoint = FindOrCreate(layout, "Future Capture Point", center + new Vector3(8, 0, 18));
+            zone.capturePoint.position = ZoneManager.GroundPoint(terrain, zone.capturePoint.position);
+
+            var filter = new NavMeshQueryFilter { agentTypeID = agentType, areaMask = NavMesh.AllAreas };
+            foreach (var route in zone.Routes()) SnapRoute(route, terrain, center, filter);
         }
 
-        private static Transform BuildRoute(Transform parent, string name, params Vector3[] points)
+        private static Transform BuildRoute(Transform parent, string name, Vector3 anchor, params Vector2[] offsets)
         {
             var group = FindOrCreate(parent, name);
-            if (group.childCount == 0)
-                for (int i = 0; i < points.Length; i++) FindOrCreate(group, $"Waypoint {i + 1}", points[i]);
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                var offset = offsets[i];
+                var marker = FindOrCreate(group, $"Waypoint {i + 1}");
+                marker.SetSiblingIndex(i);
+                marker.position = anchor + new Vector3(offset.x, 0f, offset.y);
+            }
             return group;
         }
 
@@ -450,7 +476,7 @@ namespace SecondEarth.Editor
             return child;
         }
 
-        private static void BakeLandingNavigation(GameObject landing, ZoneManager zone)
+        private static void BakeLandingNavigation(GameObject landing, EnemyConfig scout, EnemyConfig warrior, Material material)
         {
             var terrain = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainPath);
             if (terrain == null)
@@ -460,6 +486,7 @@ namespace SecondEarth.Editor
             }
             var surface = landing.GetComponent<NavMeshSurface>();
             if (surface == null) surface = landing.AddComponent<NavMeshSurface>();
+            surface.enabled = true;
             surface.collectObjects = CollectObjects.Children;
             surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
 
@@ -485,7 +512,7 @@ namespace SecondEarth.Editor
                 surface.BuildNavMesh();
                 data = surface.navMeshData;
                 if (data == null || data == previous) throw new InvalidOperationException("NavMesh bake produced no new data.");
-                SnapAndValidateRoutes(zone, terrainSurface, surface.agentTypeID);
+                BuildZone(landing.transform, terrainSurface, surface.agentTypeID, scout, warrior, material);
 
                 var saved = AssetDatabase.LoadAssetAtPath<NavMeshData>(NavMeshPath);
                 if (saved == null)
@@ -513,31 +540,43 @@ namespace SecondEarth.Editor
             }
         }
 
-        private static void SnapAndValidateRoutes(ZoneManager zone, Terrain terrain, int agentType)
+        private static void SnapRoute(Transform route, Terrain terrain, Vector3 center, NavMeshQueryFilter filter)
         {
-            var filter = new NavMeshQueryFilter { agentTypeID = agentType, areaMask = NavMesh.AllAreas };
             var path = new NavMeshPath();
-            var positions = new System.Collections.Generic.Dictionary<Transform, Vector3>();
-            foreach (var route in zone.Routes())
+            var placed = new System.Collections.Generic.List<Vector3>();
+            foreach (Transform marker in route)
             {
-                foreach (Transform marker in route)
+                var desired = ZoneManager.GroundPoint(terrain, marker.position);
+                if (TryPlace(desired, 4f, out var point) || TryPlace(desired, 12f, out point))
                 {
-                    var floor = ZoneManager.GroundPoint(terrain, marker.position);
-                    if (!ZoneManager.TrySampleGround(floor, filter, out var point))
-                        throw new InvalidOperationException($"Zone 1 {route.name}/{marker.name} is outside the ground NavMesh.");
-                    positions.Add(marker, point);
+                    marker.position = point;
+                    placed.Add(point);
+                    continue;
                 }
-                for (int i = 0; i < route.childCount; i++)
+
+                // Approach the center in steps, keeping the route on one connected part of the mesh.
+                bool repaired = false;
+                for (int step = 1; step <= 6; step++)
                 {
-                    var start = positions[route.GetChild(i)];
-                    var end = positions[route.GetChild((i + 1) % route.childCount)];
-                    if (!NavMesh.CalculatePath(start, end, filter, path) || path.status != NavMeshPathStatus.PathComplete)
-                        throw new InvalidOperationException($"Zone 1 {route.name} has a disconnected patrol segment at waypoint {i + 1}.");
+                    var candidate = Vector3.Lerp(desired, center, step / 6f);
+                    if (!TryPlace(candidate, 4f, out point) && !TryPlace(candidate, 12f, out point)) continue;
+                    placed.Add(point);
+                    repaired = true;
+                    break;
                 }
+                marker.position = repaired ? point : desired;
+                Debug.LogError($"Zone 1 route '{route.name}', waypoint '{marker.name}' could not use {desired:F2}. " +
+                    (repaired ? $"Moved to connected NavMesh at {point:F2}." : "Retained the terrain position. Check the bake near this route."), marker);
             }
 
-            foreach (var marker in positions) marker.Key.position = marker.Value;
-            zone.capturePoint.position = ZoneManager.GroundPoint(terrain, zone.capturePoint.position);
+            bool TryPlace(Vector3 candidate, float radius, out Vector3 point)
+            {
+                if (!ZoneManager.TrySampleGround(terrain, candidate, filter, radius, out point)) return false;
+                var sampled = point;
+                if (placed.Any(other => (other - sampled).sqrMagnitude < 1f)) return false;
+                return placed.Count == 0 ||
+                    (NavMesh.CalculatePath(placed[0], point, filter, path) && path.status == NavMeshPathStatus.PathComplete);
+            }
         }
 
         [MenuItem("SecondEarth/Spawn Test Enemy", true)]
@@ -548,7 +587,8 @@ namespace SecondEarth.Editor
         [MenuItem("SecondEarth/Spawn Test Enemy")]
         private static void SpawnTestEnemy()
         {
-            var zone = UnityEngine.Object.FindFirstObjectByType<ZoneManager>();
+            var zone = SceneManager.GetActiveScene().GetRootGameObjects()
+                .Select(root => root.GetComponentInChildren<ZoneManager>()).FirstOrDefault(candidate => candidate != null);
             if (zone == null || !zone.SpawnTestEnemy())
                 Debug.Log("Test Scout needs a live player and an open NavMesh position nearby.");
         }

@@ -128,6 +128,10 @@ and lander colliders used in gameplay.
    group and the future capture marker. Confirm each group has three ordered
    waypoints. Change a Scout config value, rerun setup to confirm the value
    persists, then restore it. Confirm all six existing pickup placements remain.
+   Delete one generated waypoint and clear one Scout route reference, then run
+   setup twice again. Confirm the waypoint and reference return without
+   duplicating the encounter. If a waypoint needs navigation repair, check the
+   Console for its route, name, attempted position and resulting fallback.
 2. Start from the menu, collect your gear, and follow the trail into Zone 1.
    Confirm three lean Scouts and one bulky Warrior, all with glowing eyes and
    animated limbs. Select a route or runtime enemy with Scene Gizmos enabled

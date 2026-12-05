@@ -36,7 +36,7 @@ namespace SecondEarth.AI
         [Tooltip("Seconds of recovery after a strike, including a miss.")]
         [Min(0.2f)] public float cooldown = 1.15f;
 
-        internal bool IsValid => System.Enum.IsDefined(typeof(Body), body) && health > 0f && damage > 0f &&
+        public bool IsValid => System.Enum.IsDefined(typeof(Body), body) && health > 0f && damage > 0f &&
             speed > 0f && acceleration > 0f && patrolFraction > 0f && patrolFraction <= 1f &&
             sightRange >= attackRange && attackRange >= 0.5f && searchTime > 0f && windup > 0f && cooldown >= 0.2f;
     }

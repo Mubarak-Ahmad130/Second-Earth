@@ -84,10 +84,11 @@ namespace SecondEarth.AI
                 var waypoints = new Transform[route.childCount];
                 for (int i = 0; i < waypoints.Length; i++) waypoints[i] = route.GetChild(i);
                 var floor = GroundPoint(terrain, waypoints[0].position);
-                if (TrySampleGround(floor, filter, out var spawn))
+                if (TrySampleGround(terrain, floor, filter, 1.5f, out var spawn) ||
+                    TrySampleGround(terrain, floor, filter, 12f, out spawn))
                     Spawn(route.name, route == warriorRoute ? warrior : scout, spawn, waypoints, Counter);
                 else
-                    Debug.LogError($"Zone 1 spawn '{route.name}' has no nearby ground NavMesh.", route);
+                    Debug.LogError($"Zone 1 spawn '{route.name}' has no nearby ground NavMesh at {floor:F2}.", route);
             }
             Counter.SealRoster(Counter.Alive == expected);
         }
@@ -101,7 +102,7 @@ namespace SecondEarth.AI
             foreach (float angle in new[] { 0f, 45f, -45f, 90f, -90f, 180f })
             {
                 var preferred = GroundPoint(terrain, origin + Quaternion.Euler(0f, angle, 0f) * forward * 5f);
-                if (!TrySampleGround(preferred, filter, out var spawn)) continue;
+                if (!TrySampleGround(terrain, preferred, filter, 1.5f, out var spawn)) continue;
                 if (Physics.CheckCapsule(spawn + Vector3.up * 0.48f, spawn + Vector3.up * 1.36f,
                     0.35f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) continue;
                 return Spawn("Test Scout", scout, spawn, Array.Empty<Transform>(), null);
@@ -148,9 +149,11 @@ namespace SecondEarth.AI
             return point;
         }
 
-        public static bool TrySampleGround(Vector3 floor, NavMeshQueryFilter filter, out Vector3 position)
+        public static bool TrySampleGround(Terrain terrain, Vector3 point, NavMeshQueryFilter filter, float radius, out Vector3 position)
         {
-            if (NavMesh.SamplePosition(floor, out var hit, 1.5f, filter) && Mathf.Abs(hit.position.y - floor.y) < 0.65f)
+            var floor = GroundPoint(terrain, point);
+            if (NavMesh.SamplePosition(floor, out var hit, radius, filter) &&
+                Mathf.Abs(hit.position.y - GroundPoint(terrain, hit.position).y) < 1.25f)
             {
                 position = hit.position;
                 return true;
