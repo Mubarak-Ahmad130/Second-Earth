@@ -112,3 +112,61 @@ Keep the Phase 1 checklist above for menu, intro, ending and save regressions.
 8. Smoke-test a standalone desktop build through new game, landing, collection,
    combat, station refill, and the return to the main menu. Check the Player
    log for errors or warnings and verify visual effects survive shader stripping.
+
+## Phase 3 Editor validation
+
+Run these checks in **Unity 6000.6.0f1**. Run setup before entering Play Mode
+on this branch. It generates the Scout and Warrior configs and creature material
+under `Assets/SecondEarthGenerated/Enemies`, adds the Zone 1 layout to
+`Mars_Level1`, and rebakes navigation using the same terrain, basalt, habitats
+and lander colliders used in gameplay.
+
+1. Run **Auto Setup Everything** twice and then **Validate Project**. Confirm
+   zero errors and warnings. Open `Mars_Level1` and confirm one active
+   `ZoneManager`, one `NavMeshSurface` using Physics Colliders, and one
+   `Zone 1` hierarchy containing three Scout patrol groups, one Warrior
+   group and the future capture marker. Confirm each group has three ordered
+   waypoints. Change a Scout config value, rerun setup to confirm the value
+   persists, then restore it. Confirm all six existing pickup placements remain.
+2. Start from the menu, collect your gear, and follow the trail into Zone 1.
+   Confirm three lean Scouts and one bulky Warrior, all with glowing eyes and
+   animated limbs. Select a route or runtime enemy with Scene Gizmos enabled
+   to inspect the patrol circuit, sight range, sight line and melee range.
+   Display the baked NavMesh and confirm all four spawn points sit on it.
+   Observe patrolling, chase with clear sight, and detours around basalt and the
+   outpost approaches. Break line of sight or sprint out of range. Confirm the
+   enemy searches its last seen position, then returns to its route. Confirm
+   hiding behind a rock prevents initial detection.
+3. Let each enemy land one hit. A Scout deals 8 HP, a Warrior deals 18 HP,
+   and the Warrior has a longer wind-up and recovery. Verify the lunge, audio,
+   red screen edges and directional indicator with hits from the front, side
+   and rear. Dodge out of range, jump clear of reach, and move behind cover
+   during a separate wind-up. Each out-of-reach or blocked strike should do
+   zero damage. Esc should freeze patrol, wind-up, recovery and death effects
+   until Resume. Check Game Over stops remaining enemies and that Restart
+   Checkpoint restores the full encounter.
+4. Fire through clear sight and into cover. Verify the hit marker, damage
+   flash, hit audio, and floating health bar update only for an accepted
+   enemy hit. A Scout takes three 18-damage shots and a Warrior takes six.
+   Defeat an enemy mid-wind-up and verify it immediately loses navigation
+   and its hitbox, then collapses, emits a burst and dissolves. Keep firing
+   during the death effect and verify no extra hits or counts. Watch the
+   counter while clearing the zone. It should progress from 4 to 0 and
+   raise `Cleared` once. The objective should show **Zone 1 clear**.
+5. During active landing Play Mode, run **SecondEarth → Spawn Test Enemy**.
+   Confirm a Test Scout appears on nearby unobstructed NavMesh. Defeat it
+   and verify the zone count and clear event are unaffected. Try again near
+   a rock or habitat wall and verify the debug menu finds open ground or
+   declines the spawn. The command should be disabled outside landing Play Mode.
+6. With the rifle idle and an enemy in pursuit, measure oxygen loss over
+   ten seconds outside the refill station. Expect about 10%. After returning
+   enemies disengage, verify the movement-dependent rates resume. Confirm
+   oxygen refill, both consumables and the existing pickup controls still work.
+   Clear the default encounter on a fresh run with the starting 30 / 90
+   rounds and placed supplies. Fifteen landed shots are the theoretical
+   minimum. Record actual ammo, health and oxygen remaining to assess balance.
+7. Run the earlier Phase 1 and 2 regression checklists, then build and smoke
+   test the landing flow on desktop. Check the Editor Console and Player log
+   for zero errors or warnings. Confirm the creature dissolve, emission,
+   death burst and HUD remain visible in the build at both 16:9 and a
+   narrower aspect ratio.

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using SecondEarth.AI;
 using SecondEarth.Core;
 using SecondEarth.Cutscene;
 using SecondEarth.Player;
@@ -9,6 +10,7 @@ using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
@@ -24,6 +26,7 @@ namespace SecondEarth.Editor
         private const string SequencePath = Output + "/IntroShots.asset";
         private const string NavMeshPath = Output + "/MarsNavigation.asset";
         private const string TerrainPath = Output + "/MarsHeights.asset";
+        private const string Enemies = Output + "/Enemies";
         private const string Props = Output + "/Prefabs";
         private const string TmpSettingsPath = "Assets/TextMesh Pro/Resources/TMP Settings.asset";
         private const string TmpFontPath = "Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
@@ -100,6 +103,10 @@ namespace SecondEarth.Editor
 
             EnsureFolder(Output, "Prefabs");
             BuildPrefabs(lit, unlit);
+            EnsureFolder(Output, "Enemies");
+            var scout = LoadEnemyConfig("Scout", EnemyConfig.Body.Scout);
+            var warrior = LoadEnemyConfig("Warrior", EnemyConfig.Body.Warrior);
+            var creatureMaterial = BuildCreatureMaterial(urpLit);
             var volume = BuildVolume();
             var intro = BuildSequence();
             for (int i = 0; i < Names.Length; i++)
@@ -124,7 +131,8 @@ namespace SecondEarth.Editor
                 if (entry.kind == PhaseOneScene.SceneKind.Landing)
                 {
                     if (entry.GetComponent<LandingGameplay>() == null) entry.gameObject.AddComponent<LandingGameplay>();
-                    BakeLandingNavigation(entry.gameObject);
+                    var zone = BuildZone(entry.transform, scout, warrior, creatureMaterial);
+                    BakeLandingNavigation(entry.gameObject, zone);
                 }
                 EditorSceneManager.MarkSceneDirty(scene);
                 if (!EditorSceneManager.SaveScene(scene, path))
@@ -160,7 +168,7 @@ namespace SecondEarth.Editor
                 if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PathFor(name)) == null)
                     throw new FileNotFoundException("Generated scene is missing.", PathFor(name));
             ValidateLanding();
-            Debug.Log("Second Earth validation passed. Scene order, intro, URP, TMP and landing gameplay wiring are present.");
+            Debug.Log("Second Earth validation passed. Scene order, intro, URP, TMP landing gameplay, and Zone 1 encounter wiring are present.");
         }
 
         private static void ValidateLanding()
@@ -183,6 +191,17 @@ namespace SecondEarth.Editor
                     throw new InvalidOperationException("Mars_Level1 requires one active landing entry with a spawn, station and all three pickup types in both areas.");
 
                 var entry = entries[0];
+                var zones = preview.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ZoneManager>(true)).ToArray();
+                var surfaces = preview.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<NavMeshSurface>(true)).ToArray();
+                if (zones.Length != 1 || zones[0].gameObject != entry.gameObject || !zones[0].enabled ||
+                    !zones[0].HasCompleteLayout() || !IsUrpShader(zones[0].creatureMaterial.shader) ||
+                    !zones[0].creatureMaterial.IsKeywordEnabled("_ALPHATEST_ON") ||
+                    !zones[0].creatureMaterial.IsKeywordEnabled("_EMISSION") ||
+                    surfaces.Length != 1 || surfaces[0].gameObject != entry.gameObject || !surfaces[0].enabled ||
+                    surfaces[0].collectObjects != CollectObjects.Children ||
+                    surfaces[0].useGeometry != NavMeshCollectGeometry.PhysicsColliders ||
+                    surfaces[0].navMeshData == null || AssetDatabase.GetAssetPath(surfaces[0].navMeshData) != NavMeshPath)
+                    throw new InvalidOperationException("Mars_Level1 needs one active Zone 1 layout, creature material and collider-baked NavMeshSurface. Run Auto Setup Everything.");
                 if (entry.font == null || entry.profile == null ||
                     !IsUrpShader(entry.lit) || !IsUrpShader(entry.unlit) || !IsUrpShader(entry.particleShader))
                     throw new InvalidOperationException("Mars_Level1 is missing its TMP font, volume profile or valid URP gameplay shaders.");
@@ -347,7 +366,91 @@ namespace SecondEarth.Editor
             }
         }
 
-        private static void BakeLandingNavigation(GameObject landing)
+        private static EnemyConfig LoadEnemyConfig(string name, EnemyConfig.Body body)
+        {
+            string path = $"{Enemies}/{name}.asset";
+            var config = AssetDatabase.LoadAssetAtPath<EnemyConfig>(path);
+            if (config != null) return config;
+            config = ScriptableObject.CreateInstance<EnemyConfig>();
+            config.body = body;
+            if (body == EnemyConfig.Body.Warrior)
+            {
+                config.health = 100f;
+                config.damage = 18f;
+                config.speed = 3f;
+                config.acceleration = 7f;
+                config.sightRange = 12f;
+                config.attackRange = 2.05f;
+                config.windup = 0.82f;
+                config.cooldown = 1.75f;
+            }
+            AssetDatabase.CreateAsset(config, path);
+            return config;
+        }
+
+        private static Material BuildCreatureMaterial(Shader lit)
+        {
+            if (!IsUrpShader(lit))
+                throw new InvalidOperationException("Zone 1 requires Universal Render Pipeline/Lit for creature effects.");
+            string path = $"{Enemies}/Creature Effects.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(lit);
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.shader = lit;
+            material.SetFloat("_AlphaClip", 1f);
+            material.SetFloat("_Cutoff", 0f);
+            material.EnableKeyword("_ALPHATEST_ON");
+            material.EnableKeyword("_EMISSION");
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        private static ZoneManager BuildZone(Transform landing, EnemyConfig scout, EnemyConfig warrior, Material material)
+        {
+            var zone = landing.GetComponent<ZoneManager>();
+            if (zone == null) zone = landing.gameObject.AddComponent<ZoneManager>();
+            if (zone.scout == null) zone.scout = scout;
+            if (zone.warrior == null) zone.warrior = warrior;
+            zone.creatureMaterial = material;
+            var layout = FindOrCreate(landing, "Zone 1");
+            if (zone.scoutRoutes == null || zone.scoutRoutes.Length == 0)
+                zone.scoutRoutes = new[]
+                {
+                    BuildRoute(layout, "Scout 1", new Vector3(-12, 0, -19), new Vector3(-16, 0, -19), new Vector3(-14, 0, -16)),
+                    BuildRoute(layout, "Scout 2", new Vector3(-23, 0, -9), new Vector3(-25, 0, -7), new Vector3(-21, 0, -6)),
+                    BuildRoute(layout, "Scout 3", new Vector3(-28, 0, 3), new Vector3(-26, 0, 6), new Vector3(-23, 0, 4))
+                };
+            if (zone.warriorRoute == null)
+                zone.warriorRoute = BuildRoute(layout, "Warrior", new Vector3(-20, 0, 15), new Vector3(-22, 0, 18), new Vector3(-17, 0, 19));
+            if (zone.capturePoint == null)
+                zone.capturePoint = FindOrCreate(layout, "Future Capture Point", new Vector3(-19, 0, 18));
+            if (!zone.HasCompleteLayout())
+                throw new InvalidOperationException("Zone 1 requires three or four distinct Scout routes and one Warrior route, each with at least two waypoints.");
+            return zone;
+        }
+
+        private static Transform BuildRoute(Transform parent, string name, params Vector3[] points)
+        {
+            var group = FindOrCreate(parent, name);
+            if (group.childCount == 0)
+                for (int i = 0; i < points.Length; i++) FindOrCreate(group, $"Waypoint {i + 1}", points[i]);
+            return group;
+        }
+
+        private static Transform FindOrCreate(Transform parent, string name, Vector3 position = default)
+        {
+            var child = parent.Find(name);
+            if (child != null) return child;
+            child = new GameObject(name).transform;
+            child.SetParent(parent, false);
+            child.position = position;
+            return child;
+        }
+
+        private static void BakeLandingNavigation(GameObject landing, ZoneManager zone)
         {
             var terrain = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainPath);
             if (terrain == null)
@@ -358,31 +461,96 @@ namespace SecondEarth.Editor
             var surface = landing.GetComponent<NavMeshSurface>();
             if (surface == null) surface = landing.AddComponent<NavMeshSurface>();
             surface.collectObjects = CollectObjects.Children;
-            var geometry = Terrain.CreateTerrainGameObject(terrain);
-            geometry.transform.SetParent(landing.transform);
-            geometry.transform.position = MarsWorld.TerrainCorner;
+            surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
+
+            // Instantiate the same colliders as runtime, then discard the temporary bake geometry.
+            var geometry = new GameObject("Temporary Mars Bake Geometry");
+            geometry.transform.SetParent(landing.transform, false);
+            NavMeshData data = null;
+            var previous = surface.navMeshData;
             try
             {
+                var world = new MarsWorld(geometry.transform, null, null);
+                var terrainSurface = world.BuildTerrainAndCover(terrain, decorate: false);
+                world.Ship(MarsWorld.Landmarks[0]);
+                foreach (var collider in geometry.GetComponentsInChildren<Collider>())
+                {
+                    if (collider is TerrainCollider) continue;
+                    var modifier = collider.gameObject.AddComponent<NavMeshModifier>();
+                    modifier.overrideArea = true;
+                    modifier.area = NavMesh.GetAreaFromName("Not Walkable");
+                }
+
+                Physics.SyncTransforms();
                 surface.BuildNavMesh();
-                var data = surface.navMeshData;
-                if (data == null) throw new InvalidOperationException("NavMesh bake produced no data.");
-                var previous = AssetDatabase.LoadAssetAtPath<UnityEngine.AI.NavMeshData>(NavMeshPath);
-                if (previous == null)
+                data = surface.navMeshData;
+                if (data == null || data == previous) throw new InvalidOperationException("NavMesh bake produced no new data.");
+                SnapAndValidateRoutes(zone, terrainSurface, surface.agentTypeID);
+
+                var saved = AssetDatabase.LoadAssetAtPath<NavMeshData>(NavMeshPath);
+                if (saved == null)
                     AssetDatabase.CreateAsset(data, NavMeshPath);
                 else
                 {
                     surface.RemoveData();
-                    EditorUtility.CopySerialized(data, previous);
-                    surface.navMeshData = previous;
-                    UnityEngine.Object.DestroyImmediate(data);
+                    EditorUtility.CopySerialized(data, saved);
+                    surface.navMeshData = saved;
                     surface.AddData();
                 }
                 EditorUtility.SetDirty(surface.navMeshData);
             }
+            catch
+            {
+                surface.RemoveData();
+                surface.navMeshData = previous;
+                if (previous != null) surface.AddData();
+                throw;
+            }
             finally
             {
+                if (data != null && !AssetDatabase.Contains(data)) UnityEngine.Object.DestroyImmediate(data);
                 UnityEngine.Object.DestroyImmediate(geometry);
             }
+        }
+
+        private static void SnapAndValidateRoutes(ZoneManager zone, Terrain terrain, int agentType)
+        {
+            var filter = new NavMeshQueryFilter { agentTypeID = agentType, areaMask = NavMesh.AllAreas };
+            var path = new NavMeshPath();
+            var positions = new System.Collections.Generic.Dictionary<Transform, Vector3>();
+            foreach (var route in zone.Routes())
+            {
+                foreach (Transform marker in route)
+                {
+                    var floor = ZoneManager.GroundPoint(terrain, marker.position);
+                    if (!ZoneManager.TrySampleGround(floor, filter, out var point))
+                        throw new InvalidOperationException($"Zone 1 {route.name}/{marker.name} is outside the ground NavMesh.");
+                    positions.Add(marker, point);
+                }
+                for (int i = 0; i < route.childCount; i++)
+                {
+                    var start = positions[route.GetChild(i)];
+                    var end = positions[route.GetChild((i + 1) % route.childCount)];
+                    if (!NavMesh.CalculatePath(start, end, filter, path) || path.status != NavMeshPathStatus.PathComplete)
+                        throw new InvalidOperationException($"Zone 1 {route.name} has a disconnected patrol segment at waypoint {i + 1}.");
+                }
+            }
+
+            foreach (var marker in positions) marker.Key.position = marker.Value;
+            zone.capturePoint.position = ZoneManager.GroundPoint(terrain, zone.capturePoint.position);
+        }
+
+        [MenuItem("SecondEarth/Spawn Test Enemy", true)]
+        private static bool CanSpawnTestEnemy() => EditorApplication.isPlaying && !EditorApplication.isPaused &&
+            SceneManager.GetActiveScene().name == "Mars_Level1" && GameManager.Instance != null &&
+            GameManager.Instance.State == GameState.Playing;
+
+        [MenuItem("SecondEarth/Spawn Test Enemy")]
+        private static void SpawnTestEnemy()
+        {
+            var zone = UnityEngine.Object.FindFirstObjectByType<ZoneManager>();
+            if (zone == null || !zone.SpawnTestEnemy())
+                Debug.Log("Test Scout needs a live player and an open NavMesh position nearby.");
         }
 
         private static VolumeProfile BuildVolume()

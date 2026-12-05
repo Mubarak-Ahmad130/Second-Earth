@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SecondEarth.AI;
 using SecondEarth.Combat;
 using SecondEarth.Core;
 using SecondEarth.Save;
@@ -49,6 +50,8 @@ namespace SecondEarth.Player
         private RefillStation station;
         private Transform rifle;
         private SurvivalHud hud;
+        private CombatHud combatHud;
+        private ZoneManager zone;
         private float elapsed, beepIn;
         private int gearRemaining;
         private bool exiting, waitForFireRelease;
@@ -132,8 +135,15 @@ namespace SecondEarth.Player
             cameraRig = new ShoulderCamera(view, player);
             weapon = new WeaponController(inventory, muzzle, trace, spark);
             weapon.Fired += cameraRig.Kick;
+            combatHud = new CombatHud(ui, view);
             hud = new SurvivalHud(ui, health, oxygen, inventory, weapon, Resume,
                 () => ExitTo("MainMenu"), () => ExitTo("Mars_Level1"));
+            zone = GetComponent<ZoneManager>();
+            if (zone != null)
+            {
+                zone.Build(terrain, player, combatHud, particles);
+                zone.Counter.Cleared += () => hud.SetObjective("Zone 1 clear");
+            }
             oxygen.DepletedFor += seconds => health.ApplyDamage(seconds * 5f);
             health.Died += () => game.SetState(GameState.GameOver);
             game.StateChanged += OnStateChanged;
@@ -179,10 +189,14 @@ namespace SecondEarth.Player
                 if (Vector3.Dot(barrelDirection, player.transform.forward) > 0.1f)
                     rifle.rotation = Quaternion.LookRotation(barrelDirection);
             }
+            if (zone != null) Physics.SyncTransforms();
             weapon.Tick(firing, keys?.rKey.wasPressedThisFrame == true, cameraRig.AimRay, dt);
 
+            if (zone != null) zone.Tick(dt);
+            if (game.State != GameState.Playing) return;
+
             bool refilling = station.Contains(player.transform.position);
-            oxygen.Tick(dt, player.Speed > 0.12f, player.Sprinting, weapon.InCombat, refilling);
+            oxygen.Tick(dt, player.Speed > 0.12f, player.Sprinting, weapon.InCombat || (zone != null && zone.InCombat), refilling);
             if (game.State != GameState.Playing) return;
             UpdateSupplies(keys?.eKey.wasPressedThisFrame == true, refilling);
             if (oxygen.IsLow)
@@ -196,6 +210,12 @@ namespace SecondEarth.Player
             }
             else beepIn = 0f;
             hud.Tick(elapsed, dt, oxygen.IsLow);
+        }
+
+        private void LateUpdate()
+        {
+            if (combatHud != null && !exiting && game.State == GameState.Playing)
+                combatHud.Tick(player.transform.position, Time.deltaTime);
         }
 
         private void UpdateSupplies(bool interact, bool refilling)
@@ -219,7 +239,8 @@ namespace SecondEarth.Player
                 var item = pickups[nearest];
                 pickups.RemoveAt(nearest);
                 item.pickup.Collect(inventory);
-                if (item.landingGear && --gearRemaining == 0) hud.SetObjective("Explore Zone 1");
+                if (item.landingGear && --gearRemaining == 0 && (zone == null || !zone.Counter.IsCleared))
+                    hud.SetObjective("Explore Zone 1");
                 nearest = -1;
             }
             hud.SetHint(nearest >= 0 ? $"[E] Collect {pickups[nearest].pickup.Label}" :
@@ -244,6 +265,8 @@ namespace SecondEarth.Player
         private void OnStateChanged(GameState state)
         {
             hud.SetState(state);
+            combatHud.SetVisible(state == GameState.Playing);
+            if (zone != null) zone.SetMovementAllowed(state == GameState.Playing);
             Cursor.lockState = state == GameState.Playing ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = state != GameState.Playing;
             if (state == GameState.GameOver) weapon.ClearEffects();

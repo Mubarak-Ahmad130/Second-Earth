@@ -66,11 +66,18 @@ namespace SecondEarth.Core
             sun.intensity = 2.1f;
             sun.shadows = LightShadows.Soft;
 
+            BuildTerrainAndCover(CreateTerrainData(), decorate: true);
+            ParticleCloud("Airborne Dust", new Vector3(5, 12, -7), new Vector3(108, 24, 88), 105, new Color(1, 0.48f, 0.24f, 0.55f));
+        }
+
+        // The Editor bake and the runtime scene use the same seeded collision geometry.
+        public Terrain BuildTerrainAndCover(TerrainData data, bool decorate)
+        {
             var corner = TerrainCorner;
-            var data = CreateTerrainData();
-            data.terrainLayers = new[] {
-                new TerrainLayer { diffuseTexture = TextureFor(Sand, Rust), tileSize = new Vector2(12, 12) }
-            };
+            if (decorate)
+                data.terrainLayers = new[] {
+                    new TerrainLayer { diffuseTexture = TextureFor(Sand, Rust), tileSize = new Vector2(12, 12) }
+                };
             var terrain = Terrain.CreateTerrainGameObject(data);
             terrain.name = "Mars Terrain";
             terrain.transform.SetParent(root);
@@ -93,7 +100,7 @@ namespace SecondEarth.Core
             BuildOutpost(new Vector3(20, 0, 21), terrainSurface, corner.y);
             BuildOutpost(Landmarks[2], terrainSurface, corner.y);
             BuildOutpost(Landmarks[4], terrainSurface, corner.y);
-            ParticleCloud("Airborne Dust", new Vector3(5, 12, -7), new Vector3(108, 24, 88), 105, new Color(1, 0.48f, 0.24f, 0.55f));
+            return terrainSurface;
         }
 
         public static Vector3 TerrainCorner => new(-180, -12, -165);

@@ -8,12 +8,17 @@ namespace SecondEarth.Player
     public sealed class Health : IDamageable
     {
         public const float Maximum = 100f;
+        public float Capacity { get; }
         public float Current { get; private set; }
         public bool IsAlive => Current > 0f;
         public event Action<float> Changed;
         public event Action Died;
 
-        public Health(float initial = Maximum) => Current = Mathf.Clamp(initial, 0f, Maximum);
+        public Health(float initial = Maximum, float capacity = Maximum)
+        {
+            Capacity = Mathf.Max(1f, capacity);
+            Current = Mathf.Clamp(initial, 0f, Capacity);
+        }
 
         public bool ApplyDamage(float amount)
         {
@@ -26,8 +31,8 @@ namespace SecondEarth.Player
 
         public bool UseMedkit()
         {
-            if (!IsAlive || Current >= Maximum) return false;
-            Current = Mathf.Min(Maximum, Current + 35f);
+            if (!IsAlive || Current >= Capacity) return false;
+            Current = Mathf.Min(Capacity, Current + 35f);
             Changed?.Invoke(Current);
             return true;
         }

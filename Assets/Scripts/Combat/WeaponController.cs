@@ -123,7 +123,7 @@ namespace SecondEarth.Combat
         private static bool Cast(Ray ray, float distance, out RaycastHit hit) =>
             Physics.Raycast(ray, out hit, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
 
-        private static ParticleSystem MakeParticles(Transform parent, string name, Material material,
+        internal static ParticleSystem MakeParticles(Transform parent, string name, Material material,
             Color color, float lifetime, float size, float speed)
         {
             var item = new GameObject(name);

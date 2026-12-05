@@ -27,6 +27,9 @@ namespace SecondEarth.Core
             Register("pickup", 0.20f, 510, 1160, 0.05f);
             Register("footstep", 0.14f, 78, 50, 0.7f);
             Register("growl", 0.68f, 95, 37, 0.24f);
+            Register("enemy-hit", 0.16f, 230, 68, 0.62f);
+            Register("enemy-death", 0.62f, 175, 26, 0.56f);
+            Register("melee-hit", 0.21f, 105, 38, 0.71f);
             Register("oxygen", 0.24f, 880, 840, 0.04f);
             Register("tower", 2f, 55, 55, 0f);
             clips["music"] = BuildLoop("music", true);
