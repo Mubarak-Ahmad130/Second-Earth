@@ -243,7 +243,7 @@ namespace SecondEarth.Editor
                     while (property.Next(true))
                     {
                         if (property.propertyType == SerializedPropertyType.ObjectReference &&
-                            property.objectReferenceValue == null && property.objectReferenceInstanceIDValue != 0)
+                            property.objectReferenceValue == null && property.objectReferenceEntityIdValue != EntityId.None)
                             throw new InvalidOperationException($"{path}: '{component.name}' has a broken '{property.propertyPath}' reference.");
                     }
                     if (component is Renderer renderer)
