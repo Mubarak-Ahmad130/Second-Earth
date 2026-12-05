@@ -183,3 +183,10 @@ and lander colliders used in gameplay.
 4. Stay inside for the full 15 seconds. Confirm the green tower, human flag, Outpost A dome and refill, and open Zone 2 gate with its flag. The **Mission Complete** panel should show elapsed gameplay time and the required enemies defeated. **Continue exploring** resumes play. Enter Outpost A and verify it saves on entry. Capture rewards and the completion panel occur once per run.
 5. Change health, oxygen, magazine, reserve and consumables before entering Outpost A. Check that **Restart Checkpoint**, **Retry from Checkpoint** and Main Menu **Continue** restore the stored values and outpost spawn. Oxygen may start refilling immediately at that spawn. The captured tower and open gate should persist, and defeated enemies and previously collected supplies should stay gone.
 6. Repeat the Main Menu to capture flow in a standalone desktop build when the target module is available. Record results in [TEST_CHECKLIST.md](TEST_CHECKLIST.md).
+
+## Phase 5 setup and verification
+
+1. In Unity **6000.6.0f1**, run **SecondEarth → Auto Setup Everything** twice. Confirm it reuses the existing Mars Dusk volume components, scene entries, and placement markers. The new Mars Decoration layer is added to the first free user slot. Run **SecondEarth → Validate Project** and check the Console for missing references and shader errors.
+2. Start from **MainMenu**. In **Mars_Level1**, check the warm sun and fog, cool shadows, dust trails and dust devils, and the field hangar, rover, wreck, cargo, survey stones, and Outpost A relay. Try both graphics tiers while paused, then resume and compare dust density, shadow range, and post-processing.
+3. Run the Phase 5 checks in `TEST_CHECKLIST.md`. Repeat the Phase 4 mission and save checks to verify that the scenery does not block traversal, the camera, or the encounter.
+4. With Windows Build Support installed, run **SecondEarth → Build Windows Player**. Open `Builds/Windows/SecondEarth.exe`, play from the menu through Mission Complete, then verify Continue and Quit.

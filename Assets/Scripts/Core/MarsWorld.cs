@@ -13,7 +13,12 @@ namespace SecondEarth.Core
         };
         private static readonly Color Rust = new(0.39f, 0.13f, 0.08f);
         private static readonly Color Sand = new(0.68f, 0.32f, 0.16f);
+        private static readonly Vector3 HangarSite = new(9, 0, -35);
         private readonly Transform root;
+
+        // The pad is decorative, so footsteps identify its footprint without adding a collider.
+        internal static bool OnServicePad(Vector3 position) =>
+            Mathf.Abs(position.x - HangarSite.x) <= 3.5f && Mathf.Abs(position.z - HangarSite.z) <= 3f;
         private readonly System.Random random = new(2150);
         private readonly Shader lit;
         private readonly Shader unlit;
@@ -48,7 +53,7 @@ namespace SecondEarth.Core
             return camera;
         }
 
-        public void Build()
+        public void Build(bool landing = false)
         {
             RenderSettings.fog = true;
             RenderSettings.fogColor = new Color(0.45f, 0.20f, 0.17f);
@@ -66,12 +71,12 @@ namespace SecondEarth.Core
             sun.intensity = 2.1f;
             sun.shadows = LightShadows.Soft;
 
-            BuildTerrainAndCover(CreateTerrainData(), decorate: true);
-            ParticleCloud("Airborne Dust", new Vector3(5, 12, -7), new Vector3(108, 24, 88), 105, new Color(1, 0.48f, 0.24f, 0.55f));
+            BuildTerrainAndCover(CreateTerrainData(), decorate: true, cullRocks: landing);
+            if (!landing) ParticleCloud("Airborne Dust", new Vector3(5, 12, -7), new Vector3(108, 24, 88), 105, new Color(1, 0.48f, 0.24f, 0.55f));
         }
 
         // The Editor bake and the runtime scene use the same seeded collision geometry.
-        public Terrain BuildTerrainAndCover(TerrainData data, bool decorate)
+        public Terrain BuildTerrainAndCover(TerrainData data, bool decorate, bool cullRocks = false)
         {
             var corner = TerrainCorner;
             if (decorate)
@@ -94,6 +99,8 @@ namespace SecondEarth.Core
                 float size = Range(0.45f, 4.8f);
                 point.y = terrainSurface.SampleHeight(point) + corner.y + size * 0.08f;
                 var chunk = Primitive("Basalt", PrimitiveType.Cube, point, new Vector3(size, size * Range(0.42f, 0.9f), size * 0.75f), i % 4 == 0 ? lightRock : rock);
+                // Keep collision on its original layer while culling distant renderers.
+                if (cullRocks) CullVisual(chunk);
                 chunk.transform.rotation = Quaternion.Euler(Range(-26, 26), Range(0, 360), Range(-24, 24));
             }
 
@@ -240,6 +247,85 @@ namespace SecondEarth.Core
             return cloud;
         }
 
+        // Adds noninteractive scenery clear of the mission markers and baked collision.
+        internal void DressLanding(Terrain terrain, Vector3 outpost)
+        {
+            var navy = MaterialFor(new Color32(11, 16, 32, 255));
+            var oxide = MaterialFor(new Color32(122, 46, 29, 255));
+            var sand = MaterialFor(new Color32(217, 160, 102, 255));
+            var lamp = MaterialFor(new Color32(53, 224, 255, 255), 2.6f);
+            var hangar = Group("Ares Field Hangar", HangarSite);
+            Dress(hangar, "Service back wall", PrimitiveType.Cube, new Vector3(0, 1.9f, 2.8f), new Vector3(7, 3.8f, 0.3f), navy);
+            Dress(hangar, "Service canopy", PrimitiveType.Cube, new Vector3(0, 3.9f, 0), new Vector3(7, 0.35f, 6), oxide);
+            for (int side = -1; side <= 1; side += 2)
+                Dress(hangar, "Support", PrimitiveType.Cube, new Vector3(side * 3.3f, 1.9f, 0), new Vector3(0.26f, 3.8f, 6), navy);
+            Dress(hangar, "Service lamp", PrimitiveType.Cube, new Vector3(0, 3.64f, -2.8f), new Vector3(5, 0.07f, 0.15f), lamp);
+            Dress(hangar, "Landing pad", PrimitiveType.Cube, new Vector3(0, 0.03f, 0), new Vector3(7, 0.06f, 6), navy);
+            var rover = Group("Survey Rover", new Vector3(8, 0, -28));
+            Dress(rover, "Chassis", PrimitiveType.Cube, new Vector3(0, 0.75f, 0), new Vector3(1.55f, 0.53f, 2.65f), sand);
+            Dress(rover, "Cab", PrimitiveType.Cube, new Vector3(0, 1.17f, -0.44f), new Vector3(1.28f, 0.54f, 0.86f), navy);
+            for (int side = -1; side <= 1; side += 2)
+            for (int axle = -1; axle <= 1; axle += 2)
+                Dress(rover, "Wheel", PrimitiveType.Cylinder, new Vector3(side * 0.86f, 0.4f, axle * 0.84f),
+                    new Vector3(0.79f, 0.16f, 0.79f), navy).transform.localRotation = Quaternion.Euler(0, 0, 90);
+
+            var wreck = Group("Abandoned Survey Shuttle", new Vector3(-38, 0, 5));
+            wreck.localRotation = Quaternion.Euler(11, 38, -18);
+            Dress(wreck, "Burned Hull", PrimitiveType.Capsule, new Vector3(0, 0.96f, 0), new Vector3(2.7f, 2.8f, 1.65f), oxide)
+                .transform.localRotation = Quaternion.Euler(90, 0, 0);
+            Dress(wreck, "Broken Foil", PrimitiveType.Cube, new Vector3(1.9f, 0.65f, 0.6f), new Vector3(2.4f, 0.16f, 1.6f), navy);
+            var relic = Group("Alien Survey Stones", new Vector3(-34, 0, 14));
+            for (int i = 0; i < 4; i++)
+            {
+                float height = 2.5f + i * 0.65f;
+                Dress(relic, "Basalt Spire", PrimitiveType.Cube, new Vector3(i * 1.7f, height * 0.5f, i * 0.4f),
+                    new Vector3(0.9f, height, 0.85f), oxide).transform.localRotation = Quaternion.Euler(0, i * 27, -9);
+            }
+            var relay = Group("Outpost Supply Relay", outpost + new Vector3(-5.2f, 0, 0));
+            Dress(relay, "Dish mast", PrimitiveType.Cylinder, new Vector3(0, 1.45f, 0), new Vector3(0.24f, 1.45f, 0.24f), navy);
+            Dress(relay, "Dish", PrimitiveType.Sphere, new Vector3(0, 3.05f, 0), new Vector3(1.75f, 0.28f, 1.75f), sand)
+                .transform.localRotation = Quaternion.Euler(27, 0, -25);
+            Dress(relay, "Relay lamp", PrimitiveType.Sphere, new Vector3(0, 3.45f, 0), Vector3.one * 0.24f, lamp);
+            for (int i = 0; i < 3; i++)
+            {
+                var cargo = Group("Marked Cargo", new Vector3(6 + i * 1.4f, 0, -31));
+                Dress(cargo, "Cargo crate", PrimitiveType.Cube, new Vector3(0, 0.41f, 0), new Vector3(0.8f, 0.82f, 0.8f), navy);
+                Dress(cargo, "Fuel barrel", PrimitiveType.Cylinder, new Vector3(0, 0.45f, 1), new Vector3(0.46f, 0.45f, 0.46f), oxide);
+                Dress(cargo, "Cargo stripe", PrimitiveType.Cube, new Vector3(0, 0.6f, -0.406f), new Vector3(0.65f, 0.09f, 0.02f), sand);
+            }
+
+            Transform Group(string name, Vector3 position)
+            {
+                var item = new GameObject(name).transform;
+                item.SetParent(root, false);
+                item.position = SecondEarth.AI.ZoneManager.GroundPoint(terrain, position);
+                return item;
+            }
+        }
+
+        private GameObject Dress(Transform parent, string name, PrimitiveType shape, Vector3 offset, Vector3 scale, Material material)
+        {
+            var item = Part(parent, name, shape, offset, scale, material);
+            var collider = item.GetComponent<Collider>();
+            collider.enabled = false;
+            Object.Destroy(collider);
+            int layer = LayerMask.NameToLayer(MarsAtmosphere.DecorationLayer);
+            if (layer >= 0) item.layer = layer;
+            return item;
+        }
+
+        private static void CullVisual(GameObject item)
+        {
+            int layer = LayerMask.NameToLayer(MarsAtmosphere.DecorationLayer);
+            if (layer < 0) return;
+            var visual = new GameObject("Basalt mesh") { layer = layer };
+            visual.transform.SetParent(item.transform, false);
+            visual.AddComponent<MeshFilter>().sharedMesh = item.GetComponent<MeshFilter>().sharedMesh;
+            var renderer = item.GetComponent<MeshRenderer>();
+            visual.AddComponent<MeshRenderer>().sharedMaterial = renderer.sharedMaterial;
+            renderer.enabled = false;
+        }
+
         private void BuildOutpost(Vector3 position, Terrain terrain, float baseHeight)
         {
             position.y = terrain.SampleHeight(position) + baseHeight;
@@ -276,7 +362,7 @@ namespace SecondEarth.Core
         private static Material CreateMaterial(Shader shader, Color color, float glow = 0)
         {
             if (shader == null) return null;
-            var material = new Material(shader);
+            var material = new Material(shader) { enableInstancing = true };
             if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
             else if (material.HasProperty("_Color")) material.SetColor("_Color", color);
             if (glow > 0 && material.HasProperty("_EmissionColor"))

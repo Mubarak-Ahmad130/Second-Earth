@@ -80,16 +80,17 @@ namespace SecondEarth.AI
         {
             State = state;
             seconds = state == CaptureState.Captured ? Duration : 0f;
-            var color = state switch
+            Color color = state switch
             {
-                CaptureState.Hostile => new Color(1f, 0.08f, 0.05f),
-                CaptureState.Ready => new Color(1f, 0.75f, 0.08f),
-                CaptureState.Capturing => new Color(0.18f, 0.88f, 1f),
-                CaptureState.Captured => new Color(0.08f, 1f, 0.34f),
-                _ => new Color(0.24f, 0.27f, 0.32f)
+                CaptureState.Hostile => new Color32(255, 59, 59, 255),
+                CaptureState.Ready => new Color32(255, 191, 20, 255),
+                CaptureState.Capturing => new Color32(53, 224, 255, 255),
+                CaptureState.Captured => new Color32(61, 255, 138, 255),
+                _ => new Color32(61, 69, 82, 255)
             };
             beacon.SetColor("_BaseColor", color);
             beacon.SetColor("_EmissionColor", color * 2f);
+            ring.startColor = ring.endColor = color;
             ring.enabled = state == CaptureState.Capturing;
             if (ring.enabled) DrawRing(0f);
         }

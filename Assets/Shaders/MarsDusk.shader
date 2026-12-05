@@ -39,7 +39,10 @@ Shader "Second Earth/Mars Dusk"
                 half dusk = pow(saturate(direction.y + 0.04h), 0.65h);
                 half3 sky = lerp(half3(0.77h, 0.24h, 0.15h), half3(0.025h, 0.035h, 0.09h), dusk);
                 half sun = pow(saturate(dot(direction, normalize(float3(-0.29, 0.23, 0.96)))), 22.0h);
-                sky += half3(0.58h, 0.14h, 0.025h) * sun;
+                // Modulate only the low solar halo to suggest rising hot air.
+                float ribbon = sin(direction.y * 110.0 + sin(direction.x * 32.0 + _Time.y * 1.8) * 2.2 - _Time.y * 2.5);
+                half shimmer = 1.0h + 0.075h * ribbon * (1.0h - smoothstep(0.21h, 0.36h, direction.y));
+                sky += half3(0.58h, 0.14h, 0.025h) * sun * shimmer;
                 return half4(sky, 1);
             }
             ENDHLSL

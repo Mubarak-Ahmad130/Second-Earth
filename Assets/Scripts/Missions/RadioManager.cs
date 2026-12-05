@@ -20,6 +20,7 @@ namespace SecondEarth.Missions
             elapsed = 0;
             previous = 0;
             hud.SetRadio(line, 0);
+            AudioManager.Instance.Play("radio-static");
             AudioManager.Instance.Play("radio");
         }
 

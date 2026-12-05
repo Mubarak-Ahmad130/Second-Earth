@@ -9,6 +9,7 @@ using TMPro;
 using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.Build.Reporting;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
@@ -39,6 +40,39 @@ namespace SecondEarth.Editor
 
         [MenuItem("SecondEarth/Auto Setup Everything")]
         public static void AutoSetupEverything() => RequestSetup(Names[0]);
+
+        [MenuItem("SecondEarth/Build Windows Player")]
+        public static void BuildWindowsPlayer()
+        {
+            try
+            {
+                if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64))
+                {
+                    Debug.LogError("Second Earth Windows build requires the Windows Build Support module for this Unity Editor.");
+                    return;
+                }
+
+                ValidateProject();
+                string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Builds", "Windows"));
+                Directory.CreateDirectory(directory);
+                var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = Names.Select(PathFor).ToArray(),
+                    locationPathName = Path.Combine(directory, "SecondEarth.exe"),
+                    target = BuildTarget.StandaloneWindows64,
+                    options = BuildOptions.StrictMode
+                });
+                var summary = report.summary;
+                if (summary.result == BuildResult.Succeeded)
+                    Debug.Log($"Second Earth Windows build succeeded at {summary.outputPath} ({summary.totalWarnings} warnings).");
+                else
+                    Debug.LogError($"Second Earth Windows build {summary.result} with {summary.totalErrors} errors.");
+            }
+            catch (Exception error)
+            {
+                Debug.LogError($"Second Earth Windows build failed: {error}");
+            }
+        }
 
         [MenuItem("SecondEarth/Rebuild Zone Layout")]
         public static void RebuildZoneLayout() => RequestSetup("Mars_Level1");
@@ -164,10 +198,80 @@ namespace SecondEarth.Editor
                 throw new InvalidOperationException("Navigation and cinematic prefabs must be generated.");
             if (FindFont(reportMissing: true) == null) throw new InvalidOperationException("TextMeshPro Essential Resources could not be validated.");
             foreach (string name in Names)
-                if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PathFor(name)) == null)
-                    throw new FileNotFoundException("Generated scene is missing.", PathFor(name));
+            {
+                string path = PathFor(name);
+                if (AssetDatabase.LoadAssetAtPath<SceneAsset>(path) == null)
+                    throw new FileNotFoundException("Generated scene is missing.", path);
+                ValidateSceneReferences(path);
+            }
+            if (LayerMask.NameToLayer("Mars Decoration") < 0)
+                throw new InvalidOperationException("Mars Decoration layer is missing. Run Auto Setup Everything.");
+            if (!HasPolishVolume(AssetDatabase.LoadAssetAtPath<VolumeProfile>(ProfilePath)))
+                throw new InvalidOperationException("Mars Dusk volume is missing Phase 5 effects. Run Auto Setup Everything.");
             ValidateLanding();
             Debug.Log("Second Earth validation passed. Scene order, intro, URP, TMP landing gameplay, Zone 1 encounter wiring, and Phase 4 placements are present.");
+        }
+
+        private static bool HasPolishVolume(VolumeProfile profile) =>
+            profile != null && profile.Has<Bloom>() && profile.Has<Vignette>() && profile.Has<ColorAdjustments>() &&
+            profile.Has<FilmGrain>() && profile.Has<ChromaticAberration>() && profile.Has<Tonemapping>() &&
+            profile.Has<ShadowsMidtonesHighlights>();
+
+        private static void ValidateSceneReferences(string path)
+        {
+            var scene = EditorSceneManager.OpenPreviewScene(path);
+            try
+            {
+                var roots = scene.GetRootGameObjects();
+                var entries = roots.SelectMany(root => root.GetComponentsInChildren<PhaseOneScene>(true)).ToArray();
+                if (entries.Length != 1)
+                    throw new InvalidOperationException($"{path} requires exactly one PhaseOneScene entry. Found {entries.Length}.");
+                var entry = entries[0];
+                if (!IsUrpShader(entry.lit) || !IsUrpShader(entry.unlit) || !IsUrpShader(entry.particleShader) ||
+                    !IsUrpShader(entry.terrainShader) || entry.sky == null || ShaderUtil.ShaderHasError(entry.sky) ||
+                    entry.uiShader == null || ShaderUtil.ShaderHasError(entry.uiShader) || entry.font == null ||
+                    !HasPolishVolume(entry.profile) || (entry.kind == PhaseOneScene.SceneKind.Intro && entry.intro == null))
+                    throw new InvalidOperationException($"{path} has missing or invalid shaders, font, volume, or intro data on '{entry.name}'.");
+
+                foreach (var root in roots)
+                foreach (var component in root.GetComponentsInChildren<Component>(true))
+                {
+                    if (component == null)
+                        throw new InvalidOperationException($"{path} has a missing script under '{root.name}'.");
+                    using var serialized = new SerializedObject(component);
+                    var property = serialized.GetIterator();
+                    while (property.Next(true))
+                    {
+                        if (property.propertyType == SerializedPropertyType.ObjectReference &&
+                            property.objectReferenceValue == null && property.objectReferenceInstanceIDValue != 0)
+                            throw new InvalidOperationException($"{path}: '{component.name}' has a broken '{property.propertyPath}' reference.");
+                    }
+                    if (component is Renderer renderer)
+                    {
+                        var materials = renderer.sharedMaterials;
+                        if (materials.Length == 0)
+                            throw new InvalidOperationException($"{path}: '{renderer.name}' has no renderer material.");
+                        foreach (var material in materials) ValidateMaterial(material, $"{path}: '{renderer.name}'");
+                    }
+                }
+                foreach (string assetPath in AssetDatabase.GetDependencies(path))
+                {
+                    if (!assetPath.StartsWith(Output + "/", StringComparison.Ordinal) ||
+                        !assetPath.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) continue;
+                    ValidateMaterial(AssetDatabase.LoadAssetAtPath<Material>(assetPath), assetPath);
+                }
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        private static void ValidateMaterial(Material material, string context)
+        {
+            if (material == null || material.shader == null || material.shader.name == "Hidden/InternalErrorShader" ||
+                ShaderUtil.ShaderHasError(material.shader))
+                throw new InvalidOperationException($"{context} has a missing material or invalid shader.");
         }
 
         private static void ValidateLanding()
@@ -354,7 +458,7 @@ namespace SecondEarth.Editor
                 tags.GetArrayElementAtIndex(tags.arraySize - 1).stringValue = name;
             }
             var layers = settings.FindProperty("layers");
-            foreach (string name in new[] { "SecondEarthEnemy", "SecondEarthInteractable" })
+            foreach (string name in new[] { "SecondEarthEnemy", "SecondEarthInteractable", "Mars Decoration" })
             {
                 var slots = Enumerable.Range(8, layers.arraySize - 8);
                 if (slots.Any(i => layers.GetArrayElementAtIndex(i).stringValue == name)) continue;
@@ -635,26 +739,37 @@ namespace SecondEarth.Editor
         private static VolumeProfile BuildVolume()
         {
             var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(ProfilePath);
-            if (profile != null) return profile;
-            profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            AssetDatabase.CreateAsset(profile, ProfilePath);
-            var bloom = Add<Bloom>(profile);
-            bloom.intensity.Override(0.31f);
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(profile, ProfilePath);
+            }
+            var bloom = GetOrAdd<Bloom>(profile);
+            bloom.intensity.Override(0.36f);
             bloom.threshold.Override(1.05f);
-            Add<Vignette>(profile).intensity.Override(0.24f);
-            Add<FilmGrain>(profile).intensity.Override(0.18f);
-            Add<ChromaticAberration>(profile).intensity.Override(0.035f);
-            var color = Add<ColorAdjustments>(profile);
-            color.contrast.Override(12f);
+            GetOrAdd<Vignette>(profile).intensity.Override(0.23f);
+            GetOrAdd<FilmGrain>(profile).intensity.Override(0.15f);
+            GetOrAdd<ChromaticAberration>(profile).intensity.Override(0.03f);
+            var color = GetOrAdd<ColorAdjustments>(profile);
+            color.contrast.Override(10f);
             color.saturation.Override(-4f);
-            Add<Tonemapping>(profile).mode.Override(TonemappingMode.ACES);
+            color.colorFilter.Override(new Color(1f, 0.92f, 0.83f));
+            var grade = GetOrAdd<ShadowsMidtonesHighlights>(profile);
+            grade.shadows.Override(new Vector4(0.85f, 0.93f, 1f, 0f));
+            grade.highlights.Override(new Vector4(1f, 0.92f, 0.81f, 0f));
+            GetOrAdd<Tonemapping>(profile).mode.Override(TonemappingMode.ACES);
+            EditorUtility.SetDirty(profile);
             return profile;
         }
 
-        private static T Add<T>(VolumeProfile profile) where T : VolumeComponent
+        private static T GetOrAdd<T>(VolumeProfile profile) where T : VolumeComponent
         {
-            var item = profile.Add<T>();
-            AssetDatabase.AddObjectToAsset(item, profile);
+            if (!profile.TryGet<T>(out var item))
+            {
+                item = profile.Add<T>();
+                AssetDatabase.AddObjectToAsset(item, profile);
+            }
+            EditorUtility.SetDirty(item);
             return item;
         }
 

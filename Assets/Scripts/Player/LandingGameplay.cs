@@ -60,6 +60,7 @@ namespace SecondEarth.Player
         private RadioManager radio;
         private RefillStation outpostStation;
         private Camera missionView;
+        private ParticleSystem pickupBurst, captureBurst;
         private readonly HashSet<int> capturedZones = new();
         private readonly HashSet<int> collectedSupplies = new();
         private int restoredDefeated;
@@ -104,6 +105,7 @@ namespace SecondEarth.Player
             }, restored);
             var spawn = checkpoint?.id == SaveManager.OutpostA ? territory.OutpostPosition : OnTerrain(terrain, arrival);
             missionView = view;
+            world.DressLanding(terrain, territory.OutpostPosition);
             var root = new GameObject("Player") { layer = 2 }; // Ignore Raycast keeps local gameplay queries off the player.
             root.transform.SetParent(transform);
             root.transform.SetPositionAndRotation(spawn + Vector3.up * 0.1f, Quaternion.Euler(0f, 180f, 0f));
@@ -125,6 +127,20 @@ namespace SecondEarth.Player
             inventory = new Inventory(checkpoint?.reserve ?? 90, checkpoint?.medkits ?? 0, checkpoint?.tanks ?? 0);
             player = root.AddComponent<PlayerMotor>();
             player.Initialize(avatar.transform, health);
+            gameObject.AddComponent<MarsAtmosphere>().Initialize(world, view, terrain, player.transform);
+
+            var pickupBurst = world.ParticleCloud("Pickup Burst", spawn, Vector3.one * 0.32f, 0,
+                new Color32(53, 224, 255, 220));
+            var pickupMain = pickupBurst.main;
+            pickupMain.startLifetime = 0.45f;
+            pickupMain.startSpeed = 2.9f;
+            this.pickupBurst = pickupBurst;
+            captureBurst = world.ParticleCloud("Capture Burst", territory.TowerPosition + Vector3.up * 4.8f,
+                new Vector3(2f, 0.5f, 2f), 0, new Color32(61, 255, 138, 215));
+            var captureMain = captureBurst.main;
+            captureMain.startLifetime = 1.25f;
+            captureMain.startSpeed = 4.4f;
+            captureMain.useUnscaledTime = true;
 
             var orange = MakeMaterial(lit, new Color32(232, 86, 42, 255), 2f);
             var white = MakeMaterial(lit, new Color(0.78f, 0.84f, 0.92f), 1.8f);
@@ -240,7 +256,10 @@ namespace SecondEarth.Player
             bool landingRefill = station.Contains(position);
             bool refilling = landingRefill || outpostStation.Contains(position);
             float beforeRefill = oxygen.Current;
-            oxygen.Tick(dt, player.Speed > 0.12f, player.Sprinting, weapon.InCombat || (zone != null && zone.InCombat), refilling);
+            bool inCombat = weapon.InCombat || (zone != null && zone.InCombat);
+            float towerDistance = Vector3.Distance(position, territory.TowerPosition);
+            AudioManager.Instance.SetEnvironment(inCombat, refilling, 1f - Mathf.InverseLerp(4f, 26f, towerDistance));
+            oxygen.Tick(dt, player.Speed > 0.12f, player.Sprinting, inCombat, refilling);
             if (game.State != GameState.Playing) return;
             bool interact = keys?.eKey.wasPressedThisFrame == true;
             var capture = territory.Capture;
@@ -283,7 +302,7 @@ namespace SecondEarth.Player
                 }
             }
             else beepIn = 0f;
-            hud.Tick(elapsed, dt, oxygen.IsLow);
+            hud.Tick(elapsed, dt, oxygen.IsLow, player.Speed, aiming);
         }
 
         private void LateUpdate()
@@ -314,6 +333,8 @@ namespace SecondEarth.Player
             {
                 var item = pickups[nearest];
                 pickups.RemoveAt(nearest);
+                pickupBurst.transform.position = item.pickup.Position;
+                pickupBurst.Emit(22);
                 item.pickup.Collect(inventory);
                 collectedSupplies.Add(item.index);
                 if (item.landingGear) gearRemaining--;
@@ -350,6 +371,7 @@ namespace SecondEarth.Player
         private void OnDestroy()
         {
             if (game != null) game.StateChanged -= OnStateChanged;
+            if (AudioManager.Instance != null) AudioManager.Instance.SetEnvironment(false, false, 0f);
             if (zone != null) zone.Counter.Cleared -= OnEnemiesCleared;
             if (hud != null)
             {
@@ -408,6 +430,7 @@ namespace SecondEarth.Player
             if (!capturedZones.Add(SaveManager.ZoneOne)) return;
             if (zone != null) zone.RemoveTestEnemies();
             territory.SetSecured(true);
+            captureBurst.Emit(115);
             missions.CaptureZone();
             AudioManager.Instance.Play("tower");
             WriteCheckpoint(SaveManager.OutpostA);

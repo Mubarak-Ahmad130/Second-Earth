@@ -1,4 +1,5 @@
 using SecondEarth.Combat;
+using SecondEarth.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -12,7 +13,7 @@ namespace SecondEarth.Player
         private CharacterController capsule;
         private Transform suit;
         private ICharacterVisuals visuals;
-        private float verticalSpeed, strideTime;
+        private float verticalSpeed, strideTime, stepDistance;
         private bool crouchRequested;
         public Health Health { get; private set; }
         public float Speed { get; private set; }
@@ -61,10 +62,37 @@ namespace SecondEarth.Player
             Speed = Vector3.ProjectOnPlane(transform.position - before, Vector3.up).magnitude / dt;
             Sprinting = running && Speed > 0.12f;
             strideTime += Speed * dt * 0.29f;
+            if (capsule.isGrounded && Speed > 0.12f)
+            {
+                stepDistance += Speed * dt;
+                if (stepDistance >= (Sprinting ? 2.6f : 1.65f))
+                {
+                    stepDistance = 0f;
+                    PlayFootstep();
+                }
+            }
+            else stepDistance = 0f;
             visuals.SetLocomotion(capsule.isGrounded ? Speed / 4f : 0f, strideTime);
             var scale = suit.localScale;
             scale.y = Mathf.Lerp(scale.y, crouched ? 0.66f : 1f, 1f - Mathf.Exp(-14f * dt));
             suit.localScale = scale;
+        }
+
+        private void PlayFootstep()
+        {
+            var position = transform.position;
+            string sound = "step-sand";
+            if (Physics.Raycast(position + Vector3.up * 0.25f, Vector3.down, out var ground, 0.75f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                if (ground.collider is TerrainCollider)
+                {
+                    if (MarsWorld.OnServicePad(position)) sound = "step-metal";
+                    else if (ground.normal.y < 0.86f) sound = "step-rock";
+                }
+                else sound = ground.collider.name == "Basalt" ? "step-rock" : "step-metal";
+            }
+            AudioManager.Instance.Play(sound);
         }
 
         private bool CanStand()

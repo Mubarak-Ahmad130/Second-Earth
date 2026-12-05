@@ -51,7 +51,7 @@ namespace SecondEarth.Core
                     StartIntro(ui);
                     break;
                 case SceneKind.Landing:
-                    world.Build();
+                    world.Build(landing: true);
                     world.Sky(false, sky);
                     world.Ship(MarsWorld.Landmarks[0]);
                     var landing = GetComponent<LandingGameplay>();
